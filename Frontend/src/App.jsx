@@ -11,6 +11,7 @@ import BookAppointment from './pages/BookAppointment'
 import WalletTopUp from './pages/WalletTopUp'
 import WalletPaymentCallback from './pages/WalletPaymentCallback'
 import PatientPortal from './pages/PatientPortal'
+import TelemedicineVisit from './pages/TelemedicineVisit'
 import AdminLayout from './admin/layouts/AdminLayout'
 import AdminLogin from './admin/pages/AdminLogin'
 import AdminRegister from './admin/pages/AdminRegister'
@@ -89,6 +90,7 @@ export default function App() {
           <Route path="/wallet/top-up" element={<WalletTopUp />} />
           <Route path="/wallet/payment-callback" element={<WalletPaymentCallback />} />
           <Route path="/portal" element={<PatientPortal />} />
+          <Route path="/telemedicine/:sessionId" element={<TelemedicineVisit />} />
         </Route>
 
         <Route path="/admin/login" element={<AdminLogin />} />

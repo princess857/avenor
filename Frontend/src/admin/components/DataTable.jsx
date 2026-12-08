@@ -42,7 +42,7 @@ export function DataTable({ columns, data, pageSize = 10, searchable = true, emp
         {searchable && (
           <div className="relative w-full sm:w-64">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <label htmlFor={searchId} className="sr-only">Search table records</label>
+            <label htmlFor={searchId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 sm:hidden">Search table records</label>
             <input
               id={searchId}
               type="text"

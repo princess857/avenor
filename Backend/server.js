@@ -31,9 +31,14 @@ app.use(express.urlencoded({ extended: true }))
 
 const limiter = rateLimit({
     windowMs: 15 * 60 * 1000,  // time in milliseconds
-    max: 100 // limited each ip to 100 request
+    max: 100,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: (req) => req.method === "GET" && req.path.startsWith("/api/v1/public/resources/"),
+    handler: (_req, res) => {
+        res.status(429).json({ message: "Too many requests, please try again later." });
+    },
 })
-
 // this is used to retrieve or parse the data in the request body
 app.use(express.json({
     limit: "1mb",

@@ -183,25 +183,65 @@ export const issueWalletCard = async (req, res, next) => {
   }
 };
 
-export const getWalletAccounts = async (_req, res, next) => {
+export const getWalletAccounts = async (req, res, next) => {
   try {
-    const accounts = await WalletAccount.find().sort({ createdAt: -1 }).limit(500).lean();
-    const patientIds = accounts.map((account) => account.patientRecordId);
-    const patients = await AdminResource.find({
-      kind: "patients",
-      id: { $in: patientIds },
-    }).select("id name patient_name patient").lean();
-    const patientsById = new Map(patients.map((patient) => [
-      patient.id,
-      patient.name || patient.patient_name || patient.patient || "",
-    ]));
+    const requestedPage = Number.parseInt(req.query.page, 10);
+    const requestedLimit = Number.parseInt(req.query.limit, 10);
+    const page = Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+    const limit = Number.isInteger(requestedLimit)
+      ? Math.min(Math.max(requestedLimit, 1), 100)
+      : 50;
+    const [accounts, total, issuedPatientRecordIds] = await Promise.all([
+      WalletAccount.find()
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      WalletAccount.countDocuments(),
+      WalletAccount.distinct("patientRecordId"),
+    ]);
+    const patientIds = [...new Set(accounts.map((account) => account.patientRecordId).filter(Boolean))];
+    const objectIds = patientIds.filter((patientId) => mongoose.isValidObjectId(patientId));
+    const patients = patientIds.length
+      ? await AdminResource.find({
+        kind: "patients",
+        $or: [
+          { id: { $in: patientIds } },
+          { _id: { $in: objectIds } },
+        ],
+      }).select("id name patient_name patient email phone medical_record_number").lean()
+      : [];
+    const patientsById = new Map();
+    patients.forEach((patient) => {
+      const details = {
+        name: patient.name || patient.patient_name || patient.patient || "",
+        email: patient.email || "",
+        phone: patient.phone || "",
+        medicalRecordNumber: patient.medical_record_number || "",
+      };
+      patientsById.set(String(patient._id), details);
+      if (patient.id) patientsById.set(String(patient.id), details);
+    });
 
     return res.json({
-      data: accounts.map((account) => ({
-        ...account,
-        id: String(account._id),
-        patientName: patientsById.get(account.patientRecordId) || "",
-      })),
+      data: accounts.map((account) => {
+        const patient = patientsById.get(String(account.patientRecordId)) || {};
+        return {
+          ...account,
+          id: String(account._id),
+          patientName: patient.name || "",
+          patientEmail: patient.email || "",
+          patientPhone: patient.phone || "",
+          patientMedicalRecordNumber: patient.medicalRecordNumber || "",
+        };
+      }),
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+      issuedPatientRecordIds,
     });
   } catch (error) {
     return next(error);

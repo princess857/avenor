@@ -7,6 +7,7 @@ const fieldClass = 'w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-
 function RelatedRecordSelect({ field, value, disabled, onChange }) {
   const resourceByType = {
     patient: 'patients',
+    department: 'departments',
     staff: 'staff',
     inventory: 'inventory_items',
     medication: 'inventory_items',
@@ -14,7 +15,12 @@ function RelatedRecordSelect({ field, value, disabled, onChange }) {
   }
   const resource = resourceByType[field.type]
   const { data, loading, error } = useResource(resource, { limit: 500 })
+  const valueFor = (record) => field.type === 'department' ? record.name : record.id
   const labelFor = (record) => {
+    if (field.type === 'department') return record.name || record.id
+    if (field.type === 'staff') {
+      return [record.name || record.id, record.role, record.department].filter(Boolean).join(' · ')
+    }
     if (field.type === 'bed') return `${record.ward || 'Ward'} · ${record.bed_number || record.id} (${record.status || 'Unknown'})`
     if (field.type === 'inventory') return `${record.sku || record.id} · ${record.name || 'Item'}`
     return record.name || record.patient_name || record.id
@@ -24,7 +30,7 @@ function RelatedRecordSelect({ field, value, disabled, onChange }) {
     : field.type === 'medication'
       ? data.filter((record) => record.stock_type === 'Medication' && record.status === 'Active')
     : data
-  const selectedRecord = data.find((record) => record.id === value)
+  const selectedRecord = data.find((record) => String(valueFor(record)) === String(value))
   return (
     <>
       <select
@@ -34,13 +40,21 @@ function RelatedRecordSelect({ field, value, disabled, onChange }) {
         onChange={onChange}
         className={fieldClass}
       >
-        <option value="">{loading ? `Loading ${resource}…` : `Select ${field.label.toLowerCase()}`}</option>
+        <option value="">
+          {loading
+            ? `Loading ${resource}…`
+            : error
+              ? `Unable to load ${resource}`
+              : availableRecords.length
+                ? `Select ${field.label.toLowerCase()}`
+                : `No ${resource} available`}
+        </option>
         {availableRecords.map((record) => (
-          <option key={record.id} value={record.id}>
+          <option key={record.id} value={valueFor(record)}>
             {labelFor(record)}
           </option>
         ))}
-        {selectedRecord && !availableRecords.some((record) => record.id === value) && (
+        {selectedRecord && !availableRecords.some((record) => String(valueFor(record)) === String(value)) && (
           <option value={value}>{labelFor(selectedRecord)}</option>
         )}
         {value && !selectedRecord && <option value={value}>{value}</option>}
@@ -83,9 +97,9 @@ export function ResourceEditor({ open, mode, title, fields, record, saving, onCl
                 <p className={`${fieldClass} min-h-11 whitespace-pre-wrap`}>{values[field.key] || '—'}</p>
               ) : field.readOnly ? (
                 <input type={field.type === 'number' ? 'number' : 'text'} value={values[field.key] ?? ''} readOnly className={`${fieldClass} cursor-not-allowed opacity-75`} />
-              ) : ['patient', 'staff', 'inventory', 'medication', 'bed'].includes(field.type) ? (
+              ) : ['patient', 'staff', 'inventory', 'medication', 'bed'].includes(field.type) || field.key === 'department' ? (
                 <RelatedRecordSelect
-                  field={field}
+                  field={field.key === 'department' ? { ...field, type: 'department' } : field}
                   value={values[field.key]}
                   disabled={saving}
                   onChange={(event) => setValues((current) => ({ ...current, [field.key]: event.target.value }))}

@@ -96,6 +96,7 @@ export default function AdminRegister() {
                   required
                   value={form.userName}
                   onChange={updateField('userName')}
+                  placeholder="John Doe"
                   className="w-full pl-9 pr-4 py-3 rounded-xl border border-gray-200 text-gray-900 focus:outline-none focus:border-[#003B3D] focus:ring-1 focus:ring-[#003B3D] transition"
                 />
               </div>
@@ -113,6 +114,7 @@ export default function AdminRegister() {
                   required
                   value={form.email}
                   onChange={updateField('email')}
+                  placeholder="admin@avenorhospital.com"
                   className="w-full pl-9 pr-4 py-3 rounded-xl border border-gray-200 text-gray-900 focus:outline-none focus:border-[#003B3D] focus:ring-1 focus:ring-[#003B3D] transition"
                 />
               </div>
@@ -131,6 +133,7 @@ export default function AdminRegister() {
                   required
                   value={form.password}
                   onChange={updateField('password')}
+                  placeholder="Enter a strong password"
                   className="w-full pl-9 pr-4 py-3 rounded-xl border border-gray-200 text-gray-900 focus:outline-none focus:border-[#003B3D] focus:ring-1 focus:ring-[#003B3D] transition"
                 />
               </div>
@@ -150,6 +153,7 @@ export default function AdminRegister() {
                   required
                   value={form.confirmPassword}
                   onChange={updateField('confirmPassword')}
+                  placeholder="Confirm your password"
                   className="w-full pl-9 pr-4 py-3 rounded-xl border border-gray-200 text-gray-900 focus:outline-none focus:border-[#003B3D] focus:ring-1 focus:ring-[#003B3D] transition"
                 />
               </div>
@@ -167,6 +171,7 @@ export default function AdminRegister() {
                   required
                   value={form.registrationKey}
                   onChange={updateField('registrationKey')}
+                  placeholder="Enter the admin setup key"
                   className="w-full pl-9 pr-4 py-3 rounded-xl border border-gray-200 text-gray-900 focus:outline-none focus:border-[#003B3D] focus:ring-1 focus:ring-[#003B3D] transition"
                 />
               </div>

@@ -64,35 +64,74 @@ export default function BookAppointment() {
         <div className="max-w-6xl mx-auto px-6 grid md:grid-cols-2 gap-12">
           <form onSubmit={submit} aria-label="Appointment request" className="bg-[#F8FAFC] p-5 sm:p-8 rounded-2xl space-y-4">
             {directoryError && <p role="alert" className="text-sm text-red-700">{directoryError}</p>}
-            <input aria-label="Full name" required value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Full Name *" className={formFieldClass} />
-            <input aria-label="Email address" required value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="Email *" type="email" autoComplete="email" className={formFieldClass} />
-            <input aria-label="Phone number" required value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="Phone *" type="tel" autoComplete="tel" className={formFieldClass} />
-            <input aria-label="Date of birth" value={form.dob} onChange={e => setForm({ ...form, dob: e.target.value })} type="date" className={formFieldClass} />
-            <select aria-label="Gender" value={form.gender} onChange={e => setForm({ ...form, gender: e.target.value })} className={formFieldClass}>
-              <option value="">Gender</option><option>Male</option><option>Female</option><option>Other</option>
-            </select>
-            <select aria-label="Preferred department" required value={form.dept} onChange={e => setForm({ ...form, dept: e.target.value, doctor: '' })} className={formFieldClass}>
-              <option value="">{departmentsLoading ? 'Loading departments…' : 'Preferred Department *'}</option>
-              {departments.map((department) => <option key={department.id} value={department.name}>{department.name}</option>)}
-              {form.dept && !departments.some((department) => department.name === form.dept) && <option value={form.dept}>{form.dept}</option>}
-            </select>
-            <select aria-label="Preferred service (optional)" value={form.service} onChange={e => setForm({ ...form, service: e.target.value })} className={formFieldClass}>
-              <option value="">{servicesLoading ? 'Loading services…' : 'Preferred Service (optional)'}</option>
-              {services.map((service) => <option key={service.id} value={service.name}>{service.name}</option>)}
-              {form.service && !services.some((service) => service.name === form.service) && <option value={form.service}>{form.service}</option>}
-            </select>
-            <select aria-label="Preferred doctor (optional)" value={form.doctor} onChange={e => setForm({ ...form, doctor: e.target.value })} className={formFieldClass}>
-              <option value="">{doctorsLoading ? 'Loading doctors…' : 'Preferred Doctor (optional)'}</option>
-              {doctors.filter((doctor) => !form.dept || doctor.department === form.dept).map((doctor) => <option key={doctor.id} value={doctor.name}>{doctor.name}{doctor.specialty ? ` — ${doctor.specialty}` : ''}</option>)}
-              {form.doctor && !doctors.some((doctor) => doctor.name === form.doctor) && <option value={form.doctor}>{form.doctor}</option>}
-            </select>
-            <input aria-label="Appointment date" required value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} type="date" min={today} className={formFieldClass} />
-            <input aria-label="Appointment time" value={form.time} onChange={e => setForm({ ...form, time: e.target.value })} type="time" className={formFieldClass} />
-            <select aria-label="Appointment type" value={form.type} onChange={e => setForm({ ...form, type: e.target.value })} className={formFieldClass}>
-              <option>In-person</option><option>Virtual</option>
-            </select>
-            <textarea aria-label="Reason for appointment" value={form.reason} onChange={e => setForm({ ...form, reason: e.target.value })} placeholder="Reason for appointment" rows={3} className={formFieldClass} />
-            <textarea aria-label="Additional message" value={form.message} onChange={e => setForm({ ...form, message: e.target.value })} placeholder="Additional message" rows={3} className={formFieldClass} />
+            <label className="block space-y-2 text-sm font-medium text-slate-700">
+              <span>Full name *</span>
+              <input aria-label="Full name" required value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="John Doe" className={formFieldClass} />
+            </label>
+            <label className="block space-y-2 text-sm font-medium text-slate-700">
+              <span>Email address *</span>
+              <input aria-label="Email address" required value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="you@example.com" type="email" autoComplete="email" className={formFieldClass} />
+            </label>
+            <label className="block space-y-2 text-sm font-medium text-slate-700">
+              <span>Phone number *</span>
+              <input aria-label="Phone number" required value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="+234 800 000 0000" type="tel" autoComplete="tel" className={formFieldClass} />
+            </label>
+            <label className="block space-y-2 text-sm font-medium text-slate-700">
+              <span>Date of birth</span>
+              <input aria-label="Date of birth" value={form.dob} onChange={e => setForm({ ...form, dob: e.target.value })} type="date" className={formFieldClass} />
+            </label>
+            <label className="block space-y-2 text-sm font-medium text-slate-700">
+              <span>Gender</span>
+              <select aria-label="Gender" value={form.gender} onChange={e => setForm({ ...form, gender: e.target.value })} className={formFieldClass}>
+                <option value="">Select gender</option><option>Male</option><option>Female</option><option>Other</option>
+              </select>
+            </label>
+            <label className="block space-y-2 text-sm font-medium text-slate-700">
+              <span>Preferred department *</span>
+              <select aria-label="Preferred department" required value={form.dept} disabled={departmentsLoading || Boolean(departmentsError) || departments.length === 0} onChange={e => setForm({ ...form, dept: e.target.value, doctor: '' })} className={formFieldClass}>
+                <option value="">{departmentsLoading ? 'Loading departments…' : 'Preferred Department *'}</option>
+                {departments.map((department) => <option key={department.id} value={department.name}>{department.name}</option>)}
+              </select>
+            </label>
+            <label className="block space-y-2 text-sm font-medium text-slate-700">
+              <span>Preferred service (optional)</span>
+              <select aria-label="Preferred service (optional)" value={form.service} onChange={e => setForm({ ...form, service: e.target.value })} className={formFieldClass}>
+                <option value="">{servicesLoading ? 'Loading services…' : 'Preferred Service (optional)'}</option>
+                {services.map((service) => <option key={service.id} value={service.name}>{service.name}</option>)}
+                {form.service && !services.some((service) => service.name === form.service) && <option value={form.service}>{form.service}</option>}
+              </select>
+            </label>
+            <label className="block space-y-2 text-sm font-medium text-slate-700">
+              <span>Preferred doctor (optional)</span>
+              <select aria-label="Preferred doctor (optional)" value={form.doctor} onChange={e => setForm({ ...form, doctor: e.target.value })} className={formFieldClass}>
+                <option value="">{doctorsLoading ? 'Loading doctors…' : 'Preferred Doctor (optional)'}</option>
+                {doctors.filter((doctor) => !form.dept || doctor.department === form.dept).map((doctor) => <option key={doctor.id} value={doctor.name}>{doctor.name}{doctor.specialty ? ` — ${doctor.specialty}` : ''}</option>)}
+                {form.doctor && !doctors.some((doctor) => doctor.name === form.doctor) && <option value={form.doctor}>{form.doctor}</option>}
+              </select>
+            </label>
+            <label className="block space-y-2 text-sm font-medium text-slate-700">
+              <span>Appointment date *</span>
+              <input aria-label="Appointment date" required value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} type="date" min={today} className={formFieldClass} />
+            </label>
+            <label className="block space-y-2 text-sm font-medium text-slate-700">
+              <span>Appointment time</span>
+              <input aria-label="Appointment time" value={form.time} onChange={e => setForm({ ...form, time: e.target.value })} type="time" className={formFieldClass} />
+            </label>
+            <label className="block space-y-2 text-sm font-medium text-slate-700">
+              <span>Appointment format *</span>
+              <select aria-label="Appointment format" required value={form.type} onChange={e => setForm({ ...form, type: e.target.value })} className={formFieldClass}>
+                <option value="In-person">In-person</option>
+                <option value="Virtual">Virtual</option>
+              </select>
+            </label>
+            <label className="block space-y-2 text-sm font-medium text-slate-700">
+              <span>Reason for appointment</span>
+              <textarea aria-label="Reason for appointment" value={form.reason} onChange={e => setForm({ ...form, reason: e.target.value })} placeholder="Briefly describe your symptoms or reason for visit" rows={3} className={formFieldClass} />
+            </label>
+            <label className="block space-y-2 text-sm font-medium text-slate-700">
+              <span>Additional message</span>
+              <textarea aria-label="Additional message" value={form.message} onChange={e => setForm({ ...form, message: e.target.value })} placeholder="Any additional information for the doctor" rows={3} className={formFieldClass} />
+            </label>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" required checked={form.consent} onChange={e => setForm({ ...form, consent: e.target.checked })} className="size-4 shrink-0 accent-[#003B3D]" /> I consent to be contacted.
             </label>

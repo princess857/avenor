@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { randomBytes } from "node:crypto";
+import { sendAppointmentNotification } from "../config/email.js";
 import AdminResource from "../models/AdminResource.js";
 import ContactMessage from "../models/ContactMessage.js";
 import NewsletterSubscriber from "../models/NewsletterSubscriber.js";
@@ -10,6 +11,8 @@ import {
   validateHospitalResource,
   validateHospitalResourceFields,
 } from "../utils/hospitalResourceValidation.js";
+import { auditEntry, findRecord } from "../utils/adminResourceHelpers.js";
+import { createVideoRoom, getRoomUrl, isConfigured as isDailyConfigured } from "../services/dailyService.js";
 
 const allowedResources = new Set([
   "appointments",
@@ -77,13 +80,6 @@ const isValidDateOnly = (value) => {
   return !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === value;
 };
 
-const findRecord = (resource, id) => {
-  const query = { kind: resource };
-  if (mongoose.isValidObjectId(id)) query.$or = [{ _id: id }, { id }];
-  else query.id = id;
-  return AdminResource.findOne(query);
-};
-
 const linkPatientRecord = async (data, current = null) => {
   const patientId = data.patient_id || current?.patient_id;
   if (!patientId) return null;
@@ -116,13 +112,6 @@ const linkInventoryItem = async (data, current = null) => {
   data.medication_name = item.name;
   return null;
 };
-
-const auditEntry = (action, actorId, fields = []) => ({
-  action,
-  actor_id: String(actorId || ""),
-  fields,
-  timestamp: new Date().toISOString(),
-});
 
 const createStockMovement = async (data, req, res) => {
   const movementType = String(data.movement_type || "");
@@ -283,9 +272,17 @@ export const createAppointment = async (req, res, next) => {
       name, email, phone, dob, gender, dept, doctor, service, date, time, type,
       reason, message, consent,
     } = req.body;
+    const appointmentType = type || "In-person";
 
     if (![name, email, phone, dept, date].every(isNonEmptyString) || consent !== true) {
       return res.status(400).json({ message: "Complete all required fields and provide contact consent." });
+    }
+    if (!["In-person", "Virtual"].includes(appointmentType)) {
+      return res.status(400).json({ message: "Appointment format must be In-person or Virtual." });
+    }
+    if (time !== undefined && time !== "" &&
+        (typeof time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) {
+      return res.status(400).json({ message: "Appointment time must use the 24-hour HH:mm format." });
     }
     if ([doctor, service].some((value) => value != null && (typeof value !== "string" || value.length > 120))) {
       return res.status(400).json({ message: "Doctor and service selections must be valid and no longer than 120 characters." });
@@ -324,7 +321,7 @@ export const createAppointment = async (req, res, next) => {
       service_name: service?.trim() || "",
       appointment_date: date,
       appointment_time: time || "",
-      type: type || "In-person",
+      type: appointmentType,
       reason: reason || "",
       message: message || "",
       consent: true,
@@ -435,6 +432,7 @@ export const getPatientPortalData = async (req, res, next) => {
         data: {
           profile: { name: req.user.userName, email },
           needsLink: true,
+          walletCard: null,
           appointments: [],
           encounters: [],
           prescriptions: [],
@@ -456,7 +454,7 @@ export const getPatientPortalData = async (req, res, next) => {
       return records.map(toPublicRecord);
     };
 
-    const [appointments, encounters, prescriptions, labOrders, radiologyOrders, invoices, telemedicineSessions] = await Promise.all([
+    const [appointments, encounters, prescriptions, labOrders, radiologyOrders, invoices, telemedicineSessions, walletAccount] = await Promise.all([
       loadRecords("appointments", "id patient_name doctor_name department service_name appointment_date appointment_time status type"),
       loadRecords("encounters", "id encounter_number visit_date provider_name chief_complaint assessment plan status"),
       loadRecords("prescriptions", "id medication_name dose route frequency duration status createdAt"),
@@ -464,6 +462,9 @@ export const getPatientPortalData = async (req, res, next) => {
       loadRecords("radiology_orders", "id exam_name modality body_site status report createdAt"),
       loadRecords("invoices", "id service_name amount amountKobo invoice_date due_date status"),
       loadRecords("telemedicine_sessions", "id appointment_id provider_name scheduled_at meeting_url status"),
+      WalletAccount.findOne({ patientRecordId: patientId })
+        .select("cardNumber balanceKobo currency status createdAt")
+        .lean(),
     ]);
 
     return res.json({
@@ -478,6 +479,13 @@ export const getPatientPortalData = async (req, res, next) => {
           email,
         },
         needsLink: false,
+        walletCard: walletAccount ? {
+          cardNumber: walletAccount.cardNumber,
+          balanceKobo: walletAccount.balanceKobo,
+          currency: walletAccount.currency,
+          status: walletAccount.status,
+          issuedAt: walletAccount.createdAt,
+        } : null,
         appointments,
         encounters,
         prescriptions,
@@ -694,6 +702,178 @@ const updateAdmission = async (admissionId, updates, actorId, res) => {
   }
 };
 
+const synchronizeAppointmentTelemedicine = async (appointment, actorId) => {
+  const appointmentId = String(appointment.id || appointment._id);
+  const existing = await AdminResource.findOne({
+    kind: "telemedicine_sessions",
+    appointment_id: appointmentId,
+  });
+  const shouldSchedule = appointment.type === "Virtual" &&
+    ["Approved", "Scheduled"].includes(appointment.status);
+
+  if (!shouldSchedule) {
+    const shouldCancel = ["Rejected", "Cancelled"].includes(appointment.status) ||
+      (appointment.type !== "Virtual" && ["Approved", "Scheduled"].includes(appointment.status));
+    if (existing && shouldCancel &&
+        !["Completed", "Cancelled"].includes(existing.status)) {
+      existing.status = "Cancelled";
+      existing.updated_by = String(actorId);
+      existing.change_history = [
+        ...(existing.change_history || []),
+        auditEntry("appointment cancelled", actorId, ["status"]),
+      ];
+      await existing.save();
+    }
+    return;
+  }
+
+  const sessionData = {
+    patient_id: appointment.patient_id,
+    patient_email: appointment.email?.trim().toLowerCase(),
+    patient_name: appointment.patient_name,
+    appointment_id: appointmentId,
+    provider_name: appointment.doctor_name || "Hospital clinical team",
+    scheduled_at: `${appointment.appointment_date}T${appointment.appointment_time}`,
+  };
+  const validationError = validateHospitalResource(
+    "telemedicine_sessions",
+    { ...sessionData, status: existing?.status || "Scheduled" },
+    existing
+  );
+  if (validationError) throw Object.assign(new Error(validationError), { statusCode: 409 });
+  if (existing && ["Completed", "Cancelled"].includes(existing.status)) {
+    throw Object.assign(new Error("This telemedicine session is already closed and cannot be rescheduled."), { statusCode: 409 });
+  }
+  if (existing && existing.status !== "Scheduled" &&
+      existing.scheduled_at !== sessionData.scheduled_at) {
+    throw Object.assign(new Error("A telemedicine session cannot be rescheduled after it has started."), { statusCode: 409 });
+  }
+
+  let roomName = existing?.room_name;
+  let meetingUrl = existing?.meeting_url;
+
+  if (!roomName && isDailyConfigured()) {
+    roomName = `avenor-${appointmentId}-${Date.now()}`;
+    try {
+      await createVideoRoom(roomName, {
+        properties: {
+          enable_prejoin_ui: true,
+          enable_knocking: true,
+          start_video_off: true,
+          start_audio_off: false,
+          lang: "en",
+        },
+      });
+      meetingUrl = getRoomUrl(roomName);
+    } catch (error) {
+      console.error("Failed to create Daily.co room:", error);
+    }
+  }
+
+  if (existing) {
+    Object.assign(existing, sessionData, { id: existing.id });
+    if (roomName) existing.room_name = roomName;
+    if (meetingUrl) existing.meeting_url = meetingUrl;
+    existing.updated_by = String(actorId);
+    existing.change_history = [
+      ...(existing.change_history || []),
+      auditEntry("appointment details synchronized", actorId, Object.keys(sessionData)),
+    ];
+    await existing.save();
+    return;
+  }
+
+  const sessionId = `TM-${appointmentId}`;
+  try {
+    await AdminResource.create({
+      ...sessionData,
+      kind: "telemedicine_sessions",
+      id: sessionId,
+      room_name: roomName,
+      meeting_url: meetingUrl,
+      status: "Scheduled",
+      created_by: String(actorId),
+      updated_by: String(actorId),
+      change_history: [auditEntry("created from virtual appointment", actorId, Object.keys(sessionData))],
+    });
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    const concurrentSession = await findRecord("telemedicine_sessions", sessionId);
+    if (!concurrentSession) throw error;
+    Object.assign(concurrentSession, sessionData, { id: concurrentSession.id });
+    if (roomName) concurrentSession.room_name = roomName;
+    if (meetingUrl) concurrentSession.meeting_url = meetingUrl;
+    concurrentSession.updated_by = String(actorId);
+    await concurrentSession.save();
+  }
+};
+
+const updateAppointment = async (appointmentId, updates, actorId, res) => {
+  const appointment = await findRecord("appointments", appointmentId);
+  if (!appointment) return res.status(404).json({ message: "Appointment was not found." });
+
+  const validationError = validateHospitalResource("appointments", updates, appointment);
+  if (validationError) {
+    const statusCode = /locked|cannot change status/i.test(validationError) ? 409 : 400;
+    return res.status(statusCode).json({ message: validationError });
+  }
+
+  const previousStatus = appointment.status || "Pending";
+  const previousNotificationFields = {
+    appointment_date: appointment.appointment_date,
+    appointment_time: appointment.appointment_time,
+    type: appointment.type || "In-person",
+    email: appointment.email,
+    doctor_name: appointment.doctor_name,
+    service_name: appointment.service_name,
+    department: appointment.department,
+  };
+  Object.assign(appointment, updates, { id: appointment.id });
+  appointment.type = appointment.type || "In-person";
+  appointment.updated_by = String(actorId);
+  appointment.change_history = [
+    ...(appointment.change_history || []),
+    auditEntry("updated", actorId, Object.keys(updates)),
+  ];
+  await appointment.save();
+
+  try {
+    await synchronizeAppointmentTelemedicine(appointment, actorId);
+  } catch (error) {
+    console.error("Appointment telemedicine session update failed:", error.message);
+    return res.status(error.statusCode || 503).json({
+      message: `Appointment was saved, but its telemedicine session could not be updated. ${error.message}`,
+    });
+  }
+
+  const notificationStatuses = ["Approved", "Scheduled", "Rejected", "Cancelled"];
+  const changedNotificationField = Object.entries(previousNotificationFields).some(([field, value]) =>
+    updates[field] !== undefined && String(updates[field]) !== String(value ?? "")
+  );
+  const shouldNotify = notificationStatuses.includes(appointment.status) &&
+    (!appointment.email_notification_sent_at ||
+      appointment.status !== previousStatus ||
+      changedNotificationField);
+
+  if (shouldNotify) {
+    try {
+      await sendAppointmentNotification(appointment);
+      appointment.email_notification_sent_at = new Date().toISOString();
+      await appointment.save();
+    } catch (error) {
+      console.error("Appointment notification email failed:", error.message);
+      return res.status(502).json({
+        message: "Appointment was saved, but the patient email could not be sent. Check SMTP configuration and save again to retry.",
+      });
+    }
+  }
+
+  return res.json({
+    message: "Appointment updated.",
+    data: toPublicRecord(appointment.toObject()),
+  });
+};
+
 export const createAdminResource = async (req, res, next) => {
   try {
     const { resource } = req.params;
@@ -801,6 +981,9 @@ export const updateAdminResource = async (req, res, next) => {
     if (resource === "patients" && updates.medical_record_number !== undefined) {
       updates.medical_record_number = String(updates.medical_record_number).trim().toUpperCase();
     }
+    if (resource === "appointments" && updates.email !== undefined) {
+      updates.email = String(updates.email).trim().toLowerCase();
+    }
     if (
       resource === "patients" &&
       updates.date_of_birth !== undefined &&
@@ -826,6 +1009,9 @@ export const updateAdminResource = async (req, res, next) => {
         const statusCode = /locked|cannot change status/i.test(validationError) ? 409 : 400;
         return res.status(statusCode).json({ message: validationError });
       }
+    }
+    if (resource === "appointments") {
+      return await updateAppointment(String(record.id || record._id), updates, req.user.id, res);
     }
     if (resource === "admissions") {
       return await updateAdmission(String(record.id || record._id), updates, req.user.id, res);

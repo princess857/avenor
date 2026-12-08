@@ -1,4 +1,17 @@
 const modulePolicies = {
+  appointments: {
+    required: ["patient_name", "email", "phone", "department", "appointment_date", "type"],
+    statuses: ["Pending", "Approved", "Rejected", "Scheduled", "Completed", "Cancelled"],
+    transitions: {
+      Pending: ["Approved", "Rejected", "Scheduled", "Cancelled"],
+      Approved: ["Scheduled", "Completed", "Cancelled"],
+      Scheduled: ["Completed", "Cancelled"],
+      Rejected: [],
+      Completed: [],
+      Cancelled: [],
+    },
+    terminal: ["Rejected", "Completed", "Cancelled"],
+  },
   encounters: {
     required: ["patient_id", "visit_date", "provider_name", "visit_type"],
     statuses: ["Draft", "In Progress", "Signed", "Cancelled"],
@@ -100,7 +113,7 @@ const modulePolicies = {
     terminal: ["Paid", "Cancelled"],
   },
   telemedicine_sessions: {
-    required: ["patient_id", "provider_name", "scheduled_at", "appointment_id"],
+    required: ["provider_name", "scheduled_at", "appointment_id"],
     statuses: ["Scheduled", "Waiting", "In Progress", "Completed", "Cancelled"],
     transitions: {
       Scheduled: ["Waiting", "Cancelled"],
@@ -173,6 +186,11 @@ const modulePolicies = {
 };
 
 const moduleFields = {
+  appointments: [
+    "patient_id", "patient_name", "patient_email", "email", "phone", "date_of_birth", "gender",
+    "department", "specialty", "doctor_name", "service_name", "appointment_date", "appointment_time",
+    "type", "reason", "message", "consent", "status",
+  ],
   encounters: [
     "patient_id", "visit_date", "provider_name", "visit_type", "chief_complaint", "history",
     "examination", "diagnosis", "diagnosis_code", "plan", "temperature_c", "systolic_bp",
@@ -212,7 +230,7 @@ const moduleFields = {
     "patient_id", "payer", "policy_number", "invoice_id", "amount", "submitted_at",
     "response_reference", "notes", "status",
   ],
-  telemedicine_sessions: ["patient_id", "appointment_id", "provider_name", "scheduled_at", "meeting_url", "status"],
+  telemedicine_sessions: ["patient_id", "patient_email", "patient_name", "appointment_id", "provider_name", "scheduled_at", "meeting_url", "status"],
   staff_shifts: ["staff_id", "shift_date", "start_time", "end_time", "department", "status"],
   leave_requests: ["staff_id", "leave_type", "start_date", "end_date", "reason", "status"],
   surgery_cases: [
@@ -226,6 +244,7 @@ const moduleFields = {
 
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 const defaultStatuses = {
+  appointments: "Pending",
   encounters: "Draft",
   prescriptions: "Draft",
   lab_orders: "Ordered",
@@ -245,6 +264,7 @@ const defaultStatuses = {
   medical_equipment: "Available",
 };
 const initialStatuses = {
+  appointments: ["Pending"],
   encounters: ["Draft"],
   prescriptions: ["Draft"],
   lab_orders: ["Ordered"],
@@ -304,7 +324,7 @@ export const validateHospitalResource = (resource, data, current = null) => {
       value !== "" && (!Number.isFinite(Number(value)) || Number(value) < 0)) {
       return `${field.replaceAll("_", " ")} must be a non-negative number.`;
     }
-    if (["visit_date", "admission_date", "shift_date", "start_date", "end_date", "expiry_date", "date_of_birth"].includes(field) && value) {
+    if (["visit_date", "admission_date", "shift_date", "start_date", "end_date", "expiry_date", "date_of_birth", "appointment_date"].includes(field) && value) {
       const parsedDate = new Date(`${value}T00:00:00Z`);
       if (!datePattern.test(String(value)) || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== value) {
         return `${field.replaceAll("_", " ")} must be a valid YYYY-MM-DD date.`;
@@ -312,6 +332,9 @@ export const validateHospitalResource = (resource, data, current = null) => {
     }
     if (field === "pay_period" && value && !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(value))) {
       return "Pay period must use the YYYY-MM format.";
+    }
+    if (field === "appointment_time" && value && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(value))) {
+      return "Appointment time must use the 24-hour HH:mm format.";
     }
     if (field === "scheduled_at" && value && Number.isNaN(Date.parse(String(value)))) {
       return `${field.replaceAll("_", " ")} must be a valid date and time.`;
@@ -352,6 +375,33 @@ export const validateHospitalResource = (resource, data, current = null) => {
     if (Number.isFinite(gross) && Number.isFinite(deductions) && deductions > gross) {
       return "Deductions cannot exceed gross pay.";
     }
+  }
+
+  if (resource === "appointments") {
+    const email = data.email ?? current?.email;
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email))) {
+      return "Enter a valid patient email address.";
+    }
+    const type = data.type ?? current?.type ?? "In-person";
+    if (!["In-person", "Virtual"].includes(type)) {
+      return "Appointment type must be In-person or Virtual.";
+    }
+    const status = data.status ?? current?.status ?? "Pending";
+    if (["Approved", "Scheduled"].includes(status)) {
+      const appointmentDate = data.appointment_date ?? current?.appointment_date;
+      const appointmentTime = data.appointment_time ?? current?.appointment_time;
+      if (!appointmentDate || !appointmentTime) {
+        return "Set the appointment date and time before approving or scheduling the request.";
+      }
+      if (appointmentDate < new Date().toISOString().slice(0, 10)) {
+        return "Approved appointment dates cannot be in the past.";
+      }
+    }
+  }
+
+  if (resource === "telemedicine_sessions" && !(data.patient_id ?? current?.patient_id) &&
+      !(data.patient_email ?? current?.patient_email)) {
+    return "A patient record or patient email is required.";
   }
 
   if (resource === "inventory_items") {

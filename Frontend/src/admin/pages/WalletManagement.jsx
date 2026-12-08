@@ -15,6 +15,9 @@ const newIdempotencyKey = () => window.crypto.randomUUID()
 export default function WalletManagement() {
   const { data: patients, loading: patientsLoading, error: patientsError } = useResource('patients')
   const [accounts, setAccounts] = useState([])
+  const [issuedPatientRecordIds, setIssuedPatientRecordIds] = useState([])
+  const [walletPage, setWalletPage] = useState(1)
+  const [walletPagination, setWalletPagination] = useState({ page: 1, total: 0, totalPages: 1 })
   const [loadingAccounts, setLoadingAccounts] = useState(true)
   const [accountsError, setAccountsError] = useState('')
   const [selectedPatient, setSelectedPatient] = useState('')
@@ -37,20 +40,24 @@ export default function WalletManagement() {
   const [refunding, setRefunding] = useState(false)
   const [statusError, setStatusError] = useState('')
 
-  const loadAccounts = useCallback(async () => {
+  const loadAccounts = useCallback(async (page = walletPage) => {
     setLoadingAccounts(true)
     setAccountsError('')
     try {
-      const { data } = await apiRequest('/admin/wallet/accounts')
-      if (!Array.isArray(data)) throw new Error('The server returned invalid wallet data.')
-      setAccounts(data)
+      const { data } = await apiRequest(`/admin/wallet/accounts?page=${page}&limit=50`)
+      if (!Array.isArray(data?.data) || !Array.isArray(data.issuedPatientRecordIds)) {
+        throw new Error('The server returned invalid wallet data.')
+      }
+      setAccounts(data.data)
+      setIssuedPatientRecordIds(data.issuedPatientRecordIds)
+      setWalletPagination(data.pagination || { page, total: data.data.length, totalPages: 1 })
     } catch (error) {
       setAccountsError(error.message || 'Unable to load hospital wallet accounts.')
       setAccounts([])
     } finally {
       setLoadingAccounts(false)
     }
-  }, [])
+  }, [walletPage])
 
   useEffect(() => {
     ;(async () => {
@@ -64,13 +71,14 @@ export default function WalletManagement() {
     setIssueMessage('')
     setIssuing(true)
     try {
-      const { message } = await apiRequest('/admin/wallet/accounts', {
+      const { data, message } = await apiRequest('/admin/wallet/accounts', {
         method: 'POST',
         body: JSON.stringify({ patientRecordId: selectedPatient }),
       })
-      setIssueMessage(message)
+      setIssueMessage(data?.cardNumber ? `${message} Card number: ${data.cardNumber}` : message)
       setSelectedPatient('')
-      await loadAccounts()
+      if (walletPage === 1) await loadAccounts(1)
+      else setWalletPage(1)
     } catch (error) {
       setIssueError(error.message || 'Unable to issue a hospital wallet card.')
     } finally {
@@ -161,9 +169,8 @@ export default function WalletManagement() {
     }
   }
 
-  const availablePatients = patients.filter((patient) =>
-    !accounts.some((account) => account.patientRecordId === patient.id)
-  )
+  const issuedPatientIds = new Set(issuedPatientRecordIds.map(String))
+  const availablePatients = patients.filter((patient) => !issuedPatientIds.has(String(patient.id)))
 
   return (
     <div className="space-y-6">
@@ -221,13 +228,15 @@ export default function WalletManagement() {
         <div className="flex flex-col gap-3 border-b border-[var(--border-default)] p-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="font-semibold text-[#0F172A] dark:text-white">Issued cards</h2>
-            <p className="text-sm text-[var(--text-muted)]">{accounts.length} wallet account{accounts.length === 1 ? '' : 's'}</p>
+            <p className="text-sm text-[var(--text-muted)]">
+              {walletPagination.total} wallet account{walletPagination.total === 1 ? '' : 's'} · Page {walletPagination.page} of {walletPagination.totalPages}
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Link to="/wallet/top-up" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-gray-200 px-3 text-sm dark:border-[#1E3A3D]">
               Patient top-up portal <ExternalLink size={14} aria-hidden="true" />
             </Link>
-            <button type="button" onClick={loadAccounts} disabled={loadingAccounts} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-gray-200 px-3 text-sm disabled:opacity-50 dark:border-[#1E3A3D]">
+            <button type="button" onClick={() => loadAccounts()} disabled={loadingAccounts} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-gray-200 px-3 text-sm disabled:opacity-50 dark:border-[#1E3A3D]">
               <RefreshCw size={14} aria-hidden="true" /> Refresh
             </button>
           </div>
@@ -237,8 +246,9 @@ export default function WalletManagement() {
         ) : accounts.length === 0 ? (
           <div className="p-8 text-center text-sm text-[var(--text-muted)]">No hospital wallet cards have been issued.</div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="admin-data-table w-full min-w-[58rem] text-sm">
+          <>
+            <div className="overflow-x-auto">
+              <table className="admin-data-table w-full min-w-[64rem] text-sm">
               <thead>
                 <tr>
                   <th className="px-4 py-3 text-left">Patient</th>
@@ -251,7 +261,14 @@ export default function WalletManagement() {
               <tbody>
                 {accounts.map((account) => (
                   <tr key={account.id}>
-                    <td className="px-4 py-3 font-medium">{account.patientName || 'Patient record'}</td>
+                    <td className="px-4 py-3">
+                      <p className="font-medium">{account.patientName || 'Patient record'}</p>
+                      <p className="mt-1 text-xs text-[var(--text-muted)]">{account.patientEmail || 'No email on record'}</p>
+                      <p className="mt-1 text-xs text-[var(--text-muted)]">
+                        {account.patientPhone || 'No phone on record'}
+                        {account.patientMedicalRecordNumber ? ` · MRN ${account.patientMedicalRecordNumber}` : ''}
+                      </p>
+                    </td>
                     <td className="px-4 py-3 font-mono">{account.cardNumber}</td>
                     <td className="px-4 py-3 text-right font-semibold">{money(account.balanceKobo)}</td>
                     <td className="px-4 py-3">
@@ -274,8 +291,30 @@ export default function WalletManagement() {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+              </table>
+            </div>
+            <div className="flex items-center justify-between gap-3 border-t border-[var(--border-default)] p-4">
+              <button
+                type="button"
+                onClick={() => setWalletPage((page) => Math.max(1, page - 1))}
+                disabled={loadingAccounts || walletPage <= 1}
+                className="min-h-10 rounded-lg border border-gray-200 px-4 text-sm font-medium disabled:opacity-50 dark:border-[#1E3A3D]"
+              >
+                Previous
+              </button>
+              <span className="text-center text-xs text-[var(--text-muted)]">
+                Showing {accounts.length} of {walletPagination.total} issued cards
+              </span>
+              <button
+                type="button"
+                onClick={() => setWalletPage((page) => Math.min(walletPagination.totalPages, page + 1))}
+                disabled={loadingAccounts || walletPage >= walletPagination.totalPages}
+                className="min-h-10 rounded-lg border border-gray-200 px-4 text-sm font-medium disabled:opacity-50 dark:border-[#1E3A3D]"
+              >
+                Next
+              </button>
+            </div>
+          </>
         )}
       </section>
 
@@ -287,11 +326,11 @@ export default function WalletManagement() {
             </p>
             <label className="block space-y-2 text-sm font-medium">
               <span>Charge or service description</span>
-              <input required maxLength={120} value={charge.description} onChange={(event) => updateCharge('description', event.target.value)} className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-[#1E3A3D] dark:bg-[#163A3F]" />
+              <input required maxLength={120} value={charge.description} onChange={(event) => updateCharge('description', event.target.value)} placeholder="e.g., Consultation fee, medication, lab test" className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-[#1E3A3D] dark:bg-[#163A3F]" />
             </label>
             <label className="block space-y-2 text-sm font-medium">
               <span>Amount (NGN)</span>
-              <input required type="number" min="0.01" step="0.01" value={charge.amount} onChange={(event) => updateCharge('amount', event.target.value)} className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-[#1E3A3D] dark:bg-[#163A3F]" />
+              <input required type="number" min="0.01" step="0.01" value={charge.amount} onChange={(event) => updateCharge('amount', event.target.value)} placeholder="1000.00" className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-[#1E3A3D] dark:bg-[#163A3F]" />
             </label>
             <p className="text-xs text-gray-500">The charge is debited from the wallet balance and creates a paid invoice and receipt record.</p>
             {chargeError && <p role="alert" className="text-sm text-red-600">{chargeError}</p>}
@@ -348,7 +387,7 @@ export default function WalletManagement() {
             </p>
             <label className="block space-y-2 text-sm font-medium">
               <span>Refund reason</span>
-              <textarea required maxLength={250} rows={3} value={refundReason} onChange={(event) => setRefundReason(event.target.value)} className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-[#1E3A3D] dark:bg-[#163A3F]" />
+              <textarea required maxLength={250} rows={3} value={refundReason} onChange={(event) => setRefundReason(event.target.value)} placeholder="Explain the reason for this refund..." className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-[#1E3A3D] dark:bg-[#163A3F]" />
             </label>
             {refundError && <p role="alert" className="text-sm text-red-600">{refundError}</p>}
             <button type="submit" disabled={refunding} className="w-full rounded-xl bg-amber-700 py-3 font-semibold text-white disabled:opacity-60">

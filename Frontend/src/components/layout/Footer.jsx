@@ -93,7 +93,7 @@ export default function Footer() {
             </div>
             <div className="flex-1 min-w-0">
               <form onSubmit={subscribe} className="flex w-full max-w-lg flex-col gap-3 sm:flex-row lg:ml-auto">
-                <label htmlFor="newsletter-email" className="sr-only">Email address</label>
+                <label htmlFor="newsletter-email" className="block text-sm font-medium text-white/80 mb-1 sm:hidden">Email address</label>
                 <input
                   id="newsletter-email"
                   value={email}

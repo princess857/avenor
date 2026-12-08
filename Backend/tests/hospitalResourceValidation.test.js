@@ -118,3 +118,53 @@ test("requires bed assignment and rejects unsupported clinical record fields", (
     null,
   );
 });
+
+test("validates appointment decisions, visit format, and the admin scheduling fields", () => {
+  const pendingAppointment = {
+    patient_name: "Patient Example",
+    email: "patient@example.test",
+    phone: "555-0100",
+    department: "Cardiology",
+    appointment_date: "2099-12-08",
+    type: "Virtual",
+    status: "Pending",
+  };
+  assert.match(
+    validateHospitalResource("appointments", { status: "Approved" }, pendingAppointment),
+    /set the appointment date and time/i,
+  );
+  assert.equal(
+    validateHospitalResource("appointments", {
+      status: "Approved",
+      appointment_time: "09:30",
+    }, pendingAppointment),
+    null,
+  );
+  assert.match(
+    validateHospitalResource("appointments", { type: "Online" }, pendingAppointment),
+    /in-person or virtual/i,
+  );
+  assert.match(
+    validateHospitalResource("appointments", { status: "Completed" }, pendingAppointment),
+    /cannot change status/i,
+  );
+  assert.equal(
+    validateHospitalResourceFields("appointments", {
+      type: "Virtual",
+      status: "Approved",
+      appointment_date: "2099-12-08",
+      appointment_time: "09:30",
+    }),
+    null,
+  );
+  assert.equal(
+    validateHospitalResource("telemedicine_sessions", {
+      patient_email: "patient@example.test",
+      appointment_id: "appointment-1",
+      provider_name: "Hospital clinical team",
+      scheduled_at: "2099-12-08T09:30",
+      status: "Scheduled",
+    }),
+    null,
+  );
+});

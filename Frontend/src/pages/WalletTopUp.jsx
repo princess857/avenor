@@ -64,6 +64,7 @@ export default function WalletTopUp() {
               maxLength={254}
               value={email}
               onChange={(event) => setEmail(event.target.value)}
+              placeholder="you@example.com"
               className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-slate-900 focus:border-[#003B3D] focus:outline-none focus:ring-2 focus:ring-[#003B3D]/20"
             />
           </label>
@@ -76,6 +77,7 @@ export default function WalletTopUp() {
               step="0.01"
               value={amount}
               onChange={(event) => setAmount(event.target.value)}
+              placeholder="1000.00"
               className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-slate-900 focus:border-[#003B3D] focus:outline-none focus:ring-2 focus:ring-[#003B3D]/20"
             />
           </label>

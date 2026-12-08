@@ -140,25 +140,25 @@ export default function Settings() {
   }
 
   const sectionContent = {
-    profile: (
-      <form onSubmit={saveProfile} className="space-y-5">
-        <div className="space-y-2">
-          <label htmlFor="admin-name" className="text-sm font-medium text-gray-700 dark:text-gray-300">Full name</label>
-          <input id="admin-name" required maxLength={100} value={userName} onChange={(e) => setUserName(e.target.value)} className={inputClass} />
-        </div>
-        <div className="space-y-2">
-          <label htmlFor="admin-email" className="text-sm font-medium text-gray-700 dark:text-gray-300">Email address</label>
-          <input id="admin-email" readOnly value={user?.email || ''} className={`${inputClass} cursor-not-allowed opacity-75`} />
-          <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">Email is managed by account verification.</p>
-        </div>
-        <div className="space-y-2">
-          <label htmlFor="admin-role" className="text-sm font-medium text-gray-700 dark:text-gray-300">Role</label>
-          <input id="admin-role" readOnly value={(user?.role || '').replaceAll('_', ' ')} className={`${inputClass} cursor-not-allowed opacity-75`} />
-        </div>
-        <StatusMessage error={error} message={message} />
-        <button type="submit" disabled={saving || !userName.trim()} className={saveClass}>{saving ? 'Saving…' : 'Save profile'}</button>
-      </form>
-    ),
+        profile: (
+          <form onSubmit={saveProfile} className="space-y-5">
+            <div className="space-y-2">
+              <label htmlFor="admin-name" className="text-sm font-medium text-gray-700 dark:text-gray-300">Full name</label>
+              <input id="admin-name" required maxLength={100} value={userName} onChange={(e) => setUserName(e.target.value)} placeholder="Your full name" className={inputClass} />
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="admin-email" className="text-sm font-medium text-gray-700 dark:text-gray-300">Email address</label>
+              <input id="admin-email" readOnly value={user?.email || ''} className={`${inputClass} cursor-not-allowed opacity-75`} />
+              <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">Email is managed by account verification.</p>
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="admin-role" className="text-sm font-medium text-gray-700 dark:text-gray-300">Role</label>
+              <input id="admin-role" readOnly value={(user?.role || '').replaceAll('_', ' ')} className={`${inputClass} cursor-not-allowed opacity-75`} />
+            </div>
+            <StatusMessage error={error} message={message} />
+            <button type="submit" disabled={saving || !userName.trim()} className={saveClass}>{saving ? 'Saving…' : 'Save profile'}</button>
+          </form>
+        ),
     appearance: (
       <form onSubmit={saveSettings} className="space-y-6">
         <div className="space-y-3">
@@ -225,23 +225,23 @@ export default function Settings() {
         <button type="submit" disabled={saving || loadingSettings} className={saveClass}>{saving ? 'Saving…' : 'Save preferences'}</button>
       </form>
     ),
-    security: (
-      <form onSubmit={changePassword} className="space-y-5">
-        <p className="text-sm text-[#64748B] dark:text-[#94A3B8]">Use at least 6 characters with uppercase and lowercase letters, a number, and a symbol.</p>
-        {[
-          { id: 'current-password', label: 'Current password', value: currentPassword, setValue: setCurrentPassword },
-          { id: 'new-password', label: 'New password', value: newPassword, setValue: setNewPassword },
-          { id: 'confirm-password', label: 'Confirm new password', value: confirmPassword, setValue: setConfirmPassword },
-        ].map((field) => (
-          <div key={field.id} className="space-y-2">
-            <label htmlFor={field.id} className="text-sm font-medium text-gray-700 dark:text-gray-300">{field.label}</label>
-            <input id={field.id} type="password" autoComplete={field.id === 'current-password' ? 'current-password' : 'new-password'} required minLength={6} value={field.value} onChange={(e) => field.setValue(e.target.value)} className={inputClass} />
-          </div>
-        ))}
-        <StatusMessage error={error} message={message} />
-        <button type="submit" disabled={saving} className={saveClass}>{saving ? 'Updating…' : 'Update password'}</button>
-      </form>
-    ),
+        security: (
+          <form onSubmit={changePassword} className="space-y-5">
+            <p className="text-sm text-[#64748B] dark:text-[#94A3B8]">Use at least 6 characters with uppercase and lowercase letters, a number, and a symbol.</p>
+            {[
+              { id: 'current-password', label: 'Current password', value: currentPassword, setValue: setCurrentPassword, placeholder: 'Enter current password' },
+              { id: 'new-password', label: 'New password', value: newPassword, setValue: setNewPassword, placeholder: 'Enter new password' },
+              { id: 'confirm-password', label: 'Confirm new password', value: confirmPassword, setValue: setConfirmPassword, placeholder: 'Confirm new password' },
+            ].map((field) => (
+              <div key={field.id} className="space-y-2">
+                <label htmlFor={field.id} className="text-sm font-medium text-gray-700 dark:text-gray-300">{field.label}</label>
+                <input id={field.id} type="password" autoComplete={field.id === 'current-password' ? 'current-password' : 'new-password'} required minLength={6} value={field.value} onChange={(e) => field.setValue(e.target.value)} placeholder={field.placeholder} className={inputClass} />
+              </div>
+            ))}
+            <StatusMessage error={error} message={message} />
+            <button type="submit" disabled={saving} className={saveClass}>{saving ? 'Updating…' : 'Update password'}</button>
+          </form>
+        ),
   }
 
   return (

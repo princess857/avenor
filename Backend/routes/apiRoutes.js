@@ -26,6 +26,13 @@ import {
   updateWalletCardStatus,
   verifyWalletTopup,
 } from "../controllers/walletController.js";
+import {
+  createTelemedicineSession,
+  getTelemedicineToken,
+  updateTelemedicineSession,
+  getTelemedicineSession,
+  listTelemedicineSessions,
+} from "../controllers/telemedicineController.js";
 
 const router = express.Router();
 const walletTopupLimiter = rateLimit({
@@ -42,13 +49,27 @@ const walletVerificationLimiter = rateLimit({
   legacyHeaders: false,
   message: { message: "Too many payment verification attempts. Please try again later." },
 });
+const publicResourceLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many public directory requests. Please try again later." },
+});
 
 router.post("/public/appointments", createAppointment);
 router.post("/public/contact", createContactMessage);
 router.post("/public/newsletter", createNewsletterSubscription);
-router.get("/public/resources/:resource", getPublicResource);
+router.get("/public/resources/:resource", publicResourceLimiter, getPublicResource);
 router.get("/patient-portal/me", auth, getPatientPortalData);
 router.post("/patient-portal/link", auth, linkPatientPortalAccount);
+
+router.post("/telemedicine/sessions", auth, admin, createTelemedicineSession);
+router.get("/telemedicine/sessions", auth, listTelemedicineSessions);
+router.get("/telemedicine/sessions/:sessionId", auth, getTelemedicineSession);
+router.get("/telemedicine/sessions/:sessionId/token", auth, getTelemedicineToken);
+router.patch("/telemedicine/sessions/:sessionId", auth, admin, updateTelemedicineSession);
+
 router.post("/public/wallet/topups", walletTopupLimiter, initializeWalletTopup);
 router.get("/public/wallet/topups/:reference/verify", walletVerificationLimiter, verifyWalletTopup);
 router.post("/payments/paystack/webhook", receivePaystackWebhook);

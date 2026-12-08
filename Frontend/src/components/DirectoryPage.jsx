@@ -29,8 +29,8 @@ export default function DirectoryPage({ resource, eyebrow, title, description, i
         <div className="mx-auto max-w-6xl px-6">
           {showSearch && (
             <label className="relative mb-8 block max-w-md">
+              <span className="block mb-1 text-sm font-medium text-slate-700">Search {itemLabel}</span>
               <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
-              <span className="sr-only">Search {itemLabel.toLowerCase()}</span>
               <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={`Search ${itemLabel.toLowerCase()}…`} className="w-full rounded-xl border border-slate-400 bg-white py-3 pl-10 pr-4 text-slate-900 shadow-sm focus:border-[#003B3D] focus:outline-none focus:ring-2 focus:ring-[#003B3D]/30" />
             </label>
           )}

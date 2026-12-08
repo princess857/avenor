@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CalendarDays, ClipboardList, CreditCard, FlaskConical, Pill, ScanLine, Video } from 'lucide-react'
+import { CalendarDays, ClipboardList, CreditCard, FlaskConical, Pill, Printer, ScanLine, Video } from 'lucide-react'
 import { apiRequest, patientSessionKey } from '../lib/api'
 
 const portalUserKey = `${patientSessionKey}-user`
+const portalInputClass = 'w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-[#003B3D] focus:outline-none focus:ring-2 focus:ring-[#003B3D]/20'
+
+const walletMoney = (kobo) => new Intl.NumberFormat('en-NG', {
+  style: 'currency',
+  currency: 'NGN',
+}).format((Number(kobo) || 0) / 100)
 
 function PortalSection({ title, icon: Icon, records, empty, render }) {
   return (
@@ -17,6 +23,69 @@ function PortalSection({ title, icon: Icon, records, empty, render }) {
         <ul className="mt-3 divide-y divide-slate-100">
           {records.map((record) => <li key={record.id} className="py-3 text-sm">{render(record)}</li>)}
         </ul>
+      )}
+    </section>
+  )
+}
+
+function PatientWalletCard({ card, patientName }) {
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-serif text-lg font-bold text-[#003B3D]">Hospital wallet card</h2>
+          <p className="mt-1 text-sm text-slate-500">Your card identifier and available hospital wallet balance.</p>
+        </div>
+        {card && (
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="wallet-card-print-controls inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-[#003B3D] hover:bg-slate-50"
+          >
+            <Printer size={16} aria-hidden="true" /> Print card
+          </button>
+        )}
+      </div>
+      {card ? (
+        <>
+          <div className="wallet-card-print">
+            <article
+              aria-label={`Avenor hospital wallet card for ${patientName}`}
+              className="relative mx-auto flex aspect-[1.586] w-full max-w-[32rem] flex-col justify-between overflow-hidden rounded-[1.4rem] bg-gradient-to-br from-[#003B3D] via-[#0B5558] to-[#102C45] p-5 text-white shadow-xl sm:p-7"
+            >
+              <div aria-hidden="true" className="pointer-events-none absolute -right-14 -top-20 size-64 rounded-full border-[28px] border-white/5" />
+              <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 left-1/3 size-56 rounded-full bg-[#F4BE65]/10 blur-2xl" />
+              <div className="relative flex items-start justify-between gap-4">
+                <div>
+                  <p className="font-serif text-lg font-bold tracking-wide">AVENOR</p>
+                  <p className="text-[0.6rem] font-semibold uppercase tracking-[0.24em] text-white/70">International Hospital</p>
+                </div>
+                <CreditCard size={26} className="text-[#F4BE65]" aria-hidden="true" />
+              </div>
+              <div className="relative">
+                <p className="text-[0.6rem] font-semibold uppercase tracking-[0.2em] text-white/65">Hospital wallet number</p>
+                <p className="mt-1 break-all font-mono text-lg font-semibold tracking-wider sm:text-2xl">{card.cardNumber}</p>
+              </div>
+              <div className="relative flex items-end justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[0.55rem] font-semibold uppercase tracking-[0.2em] text-white/65">Cardholder</p>
+                  <p className="mt-1 truncate text-sm font-semibold uppercase tracking-wide sm:text-base">{patientName}</p>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="text-[0.55rem] font-semibold uppercase tracking-[0.2em] text-white/65">Available balance</p>
+                  <p className="mt-1 text-sm font-bold text-[#F4BE65] sm:text-base">{walletMoney(card.balanceKobo)}</p>
+                </div>
+              </div>
+            </article>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <p className="text-slate-500">Status: <span className={`font-semibold ${card.status === 'active' ? 'text-green-700' : 'text-amber-700'}`}>{card.status}</span></p>
+            <p className="text-slate-500">Use this number for hospital wallet payments and top-ups.</p>
+          </div>
+          {card.status !== 'active' && <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">This card is currently suspended. Please contact the hospital billing desk for assistance.</p>}
+        </>
+      ) : (
+        <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">No hospital wallet card has been issued to your patient record yet. Please contact the registration desk.</p>
       )}
     </section>
   )
@@ -149,23 +218,28 @@ export default function PatientPortal() {
             </div>
             <form onSubmit={submit} className="space-y-4">
               {mode === 'register' && (
-                <label className="block space-y-2 text-sm font-medium">
+                <label htmlFor="portal-full-name" className="block space-y-2 text-sm font-semibold text-slate-700">
                   <span>Full name</span>
-                  <input required maxLength={100} value={form.userName} onChange={(event) => updateForm('userName', event.target.value)} className="w-full rounded-xl border border-slate-300 px-4 py-3" autoComplete="name" />
+                  <input id="portal-full-name" required maxLength={100} value={form.userName} onChange={(event) => updateForm('userName', event.target.value)} placeholder="e.g. Ada Okafor" className={portalInputClass} autoComplete="name" />
                 </label>
               )}
-              <label className="block space-y-2 text-sm font-medium">
+              <label htmlFor="portal-email" className="block space-y-2 text-sm font-semibold text-slate-700">
                 <span>Email address</span>
-                <input required type="email" autoComplete="email" value={form.email} onChange={(event) => updateForm('email', event.target.value)} className="w-full rounded-xl border border-slate-300 px-4 py-3" />
+                <input id="portal-email" required type="email" autoComplete="email" value={form.email} onChange={(event) => updateForm('email', event.target.value)} placeholder="you@example.com" className={portalInputClass} />
               </label>
-              <label className="block space-y-2 text-sm font-medium">
+              <label htmlFor="portal-password" className="block space-y-2 text-sm font-semibold text-slate-700">
                 <span>Password</span>
-                <input required type="password" minLength={6} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={form.password} onChange={(event) => updateForm('password', event.target.value)} className="w-full rounded-xl border border-slate-300 px-4 py-3" />
+                <input id="portal-password" required type="password" minLength={6} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={form.password} onChange={(event) => updateForm('password', event.target.value)} placeholder={mode === 'login' ? 'Enter your password' : 'Create a strong password'} className={portalInputClass} />
               </label>
               {mode === 'register' && (
-                <label className="block space-y-2 text-sm font-medium">
+                <p className="-mt-2 text-xs leading-5 text-slate-500">
+                  Use at least 6 characters, including uppercase and lowercase letters, a number, and a symbol.
+                </p>
+              )}
+              {mode === 'register' && (
+                <label htmlFor="portal-confirm-password" className="block space-y-2 text-sm font-semibold text-slate-700">
                   <span>Confirm password</span>
-                  <input required type="password" minLength={6} autoComplete="new-password" value={form.confirmPassword} onChange={(event) => updateForm('confirmPassword', event.target.value)} className="w-full rounded-xl border border-slate-300 px-4 py-3" />
+                  <input id="portal-confirm-password" required type="password" minLength={6} autoComplete="new-password" value={form.confirmPassword} onChange={(event) => updateForm('confirmPassword', event.target.value)} placeholder="Re-enter your password" className={portalInputClass} />
                 </label>
               )}
               {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
@@ -188,23 +262,32 @@ export default function PatientPortal() {
               </div>
               <div className="flex flex-wrap gap-2">
                 <Link to="/book-appointment" className="rounded-lg bg-white px-4 py-2.5 text-sm font-semibold text-[#003B3D]">Book appointment</Link>
-                <Link to="/wallet/top-up" className="rounded-lg border border-white/40 px-4 py-2.5 text-sm font-semibold text-white">Top up wallet</Link>
+                <Link
+                  to={portalData.walletCard
+                    ? `/wallet/top-up?cardNumber=${encodeURIComponent(portalData.walletCard.cardNumber)}`
+                    : '/wallet/top-up'}
+                  className="rounded-lg border border-white/40 px-4 py-2.5 text-sm font-semibold text-white"
+                >
+                  Top up wallet
+                </Link>
                 <button type="button" onClick={signOut} className="rounded-lg border border-white/40 px-4 py-2.5 text-sm font-semibold text-white">Sign out</button>
               </div>
             </section>
+            <PatientWalletCard card={portalData.walletCard} patientName={portalData.profile.name} />
             {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
             {portalData.needsLink && (
               <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
                 <h2 className="font-semibold">Link your patient record</h2>
                 <p className="mt-1 text-sm">For privacy, records are not matched by email alone. Enter the medical record number and date of birth registered with the hospital.</p>
                 <form onSubmit={linkPatientRecord} className="mt-4 grid gap-3 sm:grid-cols-3">
-                  <label className="space-y-1 text-sm">
-                    <span>Medical record number</span>
-                    <input required autoComplete="off" value={linkForm.medicalRecordNumber} onChange={(event) => setLinkForm((current) => ({ ...current, medicalRecordNumber: event.target.value.toUpperCase() }))} className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2.5" />
+                  <label htmlFor="portal-medical-record-number" className="space-y-1 text-sm font-semibold">
+                    <span className="block">Medical record number</span>
+                    <input id="portal-medical-record-number" required autoComplete="off" value={linkForm.medicalRecordNumber} onChange={(event) => setLinkForm((current) => ({ ...current, medicalRecordNumber: event.target.value.toUpperCase() }))} placeholder="e.g. AVH-MRN-123456" className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-sm placeholder:text-amber-700/60 focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-500/25" />
                   </label>
-                  <label className="space-y-1 text-sm">
-                    <span>Date of birth</span>
-                    <input required type="date" value={linkForm.dateOfBirth} onChange={(event) => setLinkForm((current) => ({ ...current, dateOfBirth: event.target.value }))} className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2.5" />
+                  <label htmlFor="portal-date-of-birth" className="space-y-1 text-sm font-semibold">
+                    <span className="block">Date of birth</span>
+                    <input id="portal-date-of-birth" required type="date" value={linkForm.dateOfBirth} onChange={(event) => setLinkForm((current) => ({ ...current, dateOfBirth: event.target.value }))} aria-describedby="portal-date-of-birth-hint" className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-sm focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-500/25" />
+                    <span id="portal-date-of-birth-hint" className="block text-xs font-normal text-amber-900/75">Choose the date registered with the hospital.</span>
                   </label>
                   <button type="submit" disabled={submitting} className="self-end rounded-lg bg-[#003B3D] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{submitting ? 'Verifying…' : 'Link record'}</button>
                 </form>
@@ -217,7 +300,7 @@ export default function PatientPortal() {
               <PortalSection title="Laboratory results" icon={FlaskConical} records={portalData.labOrders} empty="No laboratory results are available." render={(record) => <><strong>{record.test_name}</strong> · {record.result || record.status} {record.result_unit || ''}</>} />
               <PortalSection title="Imaging reports" icon={ScanLine} records={portalData.radiologyOrders} empty="No imaging reports are available." render={(record) => <><strong>{record.exam_name}</strong> · {record.report || record.status}</>} />
               <PortalSection title="Invoices" icon={CreditCard} records={portalData.invoices} empty="No invoices are linked to your account." render={(record) => <><strong>{record.service_name}</strong> · NGN {Number(record.amount || record.amountKobo / 100 || 0).toLocaleString()} · {record.status}</>} />
-              <PortalSection title="Telemedicine" icon={Video} records={portalData.telemedicineSessions} empty="No virtual visits are scheduled." render={(record) => <><strong>{record.scheduled_at}</strong> · {record.provider_name} · {record.status} {record.meeting_url && <a className="ml-2 font-semibold text-[#003B3D] underline" href={record.meeting_url} target="_blank" rel="noreferrer">Join visit</a>}</>} />
+              <PortalSection title="Telemedicine" icon={Video} records={portalData.telemedicineSessions} empty="No virtual visits are scheduled." render={(record) => <><strong>{record.scheduled_at}</strong> · {record.provider_name} · {record.status} {record.id && <Link to={`/telemedicine/${record.id}`} className="ml-2 font-semibold text-[#003B3D] underline">Join visit</Link>}</>} />
             </div>
           </div>
         )}

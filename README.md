@@ -9,6 +9,9 @@
    database name in `MONGODB_URL` must match the existing MongoDB database name,
    including capitalization. For wallet payments, also configure
    `PAYSTACK_ENVIRONMENT=test` and a Paystack test `PAYSTACK_SECRET_KEY`.
+   For appointment approval and rejection emails, configure SMTP using
+   `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, and `EMAIL_PASS`; optionally set
+   `EMAIL_FROM`.
 2. Start the API with `cd Backend`, `npm install`, and `npm start`.
 3. Start the frontend with `cd Frontend`, `npm install`, and `npm run dev`.
 
@@ -60,6 +63,15 @@ Those integrations, clinical role provisioning, and regulatory review are still
 required before using the system as a production international hospital platform.
 At present, these admin workflows use the shared administrator role; department-
 specific clinical permissions and staff account provisioning are not configured.
+Appointment requests specify In-person or Virtual. Admins can approve or reject
+requests, set the confirmed date and time, and trigger patient email updates.
+Approving a virtual request creates an internal telemedicine session record, but
+a video provider must still be configured to generate a meeting link.
+To enable Daily video calls, set `DAILY_API_KEY` and `DAILY_DOMAIN` in
+`Backend/.env`. The API key is used only by the backend with Daily's REST API;
+never expose it in frontend configuration. Without these values, the backend
+still starts, while telemedicine endpoints report that video calling is
+unavailable.
 
 ### Wallet cards and payments
 

@@ -26,7 +26,8 @@ export const resourceDefinitions = {
   appointments: {
     title: 'Appointments',
     singular: 'Appointment',
-    description: 'Review and update appointment requests received from the website.',
+    description: 'Approve or reject requests, confirm their appointment date and time, and notify patients.',
+    allowDelete: false,
     fields: [
       { key: 'patient_name', label: 'Patient name', required: true, aliases: ['patient', 'name'] },
       { key: 'email', label: 'Patient email', type: 'email' },
@@ -36,8 +37,8 @@ export const resourceDefinitions = {
       { key: 'service_name', label: 'Service', aliases: ['service'] },
       { key: 'appointment_date', label: 'Appointment date', type: 'date', required: true, aliases: ['date'] },
       { key: 'appointment_time', label: 'Appointment time', type: 'time', aliases: ['time'] },
-      { key: 'type', label: 'Appointment type', defaultValue: 'In-person' },
-      { key: 'status', label: 'Status', type: 'select', options: ['Pending', 'Scheduled', 'Completed', 'Cancelled'], defaultValue: 'Pending' },
+      { key: 'type', label: 'Appointment format', type: 'select', options: ['In-person', 'Virtual'], required: true, defaultValue: 'In-person' },
+      { key: 'status', label: 'Status', type: 'select', options: ['Pending', 'Approved', 'Rejected', 'Scheduled', 'Completed', 'Cancelled'], defaultValue: 'Pending' },
       { key: 'reason', label: 'Reason', type: 'textarea' },
     ],
     columns: [
@@ -46,6 +47,7 @@ export const resourceDefinitions = {
       { key: 'doctor_name', label: 'Doctor' },
       { key: 'department', label: 'Department' },
       { key: 'service_name', label: 'Service' },
+      { key: 'type', label: 'Format' },
       { key: 'appointment_date', label: 'Date' },
       { key: 'appointment_time', label: 'Time' },
       { key: 'status', label: 'Status' },
