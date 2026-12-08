@@ -2,7 +2,9 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
   BarChart3, Building2, Calendar, ChevronLeft, CreditCard, FileText, LayoutDashboard,
-  LogOut, Settings, Stethoscope, UserRound, UserRoundCog, Users, X,
+  LogOut, Settings, Stethoscope, UserRound, UserRoundCog, Users, Wallet, X,
+  BedDouble, Briefcase, CalendarClock, ClipboardList, Droplet, FlaskConical,
+  Package, Pill, ScanLine, ShieldCheck, Video, Wrench,
 } from 'lucide-react'
 import { useAdminAuth } from '../hooks/useAdminAuth'
 
@@ -19,20 +21,54 @@ const adminSections = [
     ],
   },
   {
+    label: 'Clinical services',
+    items: [
+      { path: '/admin/emr', label: 'EMR & Visits', icon: ClipboardList },
+      { path: '/admin/laboratory', label: 'Laboratory', icon: FlaskConical },
+      { path: '/admin/radiology', label: 'Radiology', icon: ScanLine },
+      { path: '/admin/pharmacy', label: 'Pharmacy', icon: Pill },
+      { path: '/admin/theatre', label: 'Operating Theatre', icon: ShieldCheck },
+      { path: '/admin/blood-bank', label: 'Blood Bank', icon: Droplet },
+      { path: '/admin/telemedicine', label: 'Telemedicine', icon: Video },
+    ],
+  },
+  {
+    label: 'Inpatient care',
+    items: [
+      { path: '/admin/admissions', label: 'Admissions', icon: ClipboardList },
+      { path: '/admin/wards', label: 'Wards', icon: Building2 },
+      { path: '/admin/beds', label: 'Bed Management', icon: BedDouble },
+    ],
+  },
+  {
     label: 'Clinical team',
     items: [
       { path: '/admin/doctors', label: 'Doctors', icon: UserRound },
       { path: '/admin/departments', label: 'Departments', icon: Building2 },
       { path: '/admin/staff', label: 'Staff', icon: UserRoundCog },
       { path: '/admin/services', label: 'Medical Services', icon: Stethoscope },
+      { path: '/admin/facilities', label: 'Facilities', icon: Building2 },
     ],
   },
   {
     label: 'Finance & reports',
     items: [
       { path: '/admin/billing', label: 'Billing', icon: CreditCard },
+      { path: '/admin/wallet', label: 'Patient Wallet Cards', icon: Wallet },
+      { path: '/admin/insurance-claims', label: 'Insurance Claims', icon: FileText },
       { path: '/admin/analytics', label: 'Analytics', icon: BarChart3 },
       { path: '/admin/notifications', label: 'Notifications', icon: FileText },
+    ],
+  },
+  {
+    label: 'Hospital operations',
+    items: [
+      { path: '/admin/inventory', label: 'Inventory', icon: Package },
+      { path: '/admin/stock-movements', label: 'Stock Movements', icon: ClipboardList },
+      { path: '/admin/equipment', label: 'Medical Equipment', icon: Wrench },
+      { path: '/admin/staff-rosters', label: 'Staff Rosters', icon: CalendarClock },
+      { path: '/admin/leave', label: 'Leave Management', icon: FileText },
+      { path: '/admin/payroll', label: 'HR & Payroll', icon: Briefcase },
     ],
   },
   {

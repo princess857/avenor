@@ -1,11 +1,11 @@
-import { useSupabaseAuth } from '../hooks/useSupabaseAuth'
+import { useAuth } from '../hooks/useAuth'
 import { AdminAuthContext } from './AdminAuthContext'
 
 export function AdminAuthProvider({ children }) {
   const {
     user, role, loading, error, isAuthenticated, isAdmin, hasRole,
-    signIn, signOut, isSupabaseConfigured,
-  } = useSupabaseAuth()
+    signIn, signOut, updateProfile,
+    } = useAuth()
 
   const value = {
     user,
@@ -15,12 +15,10 @@ export function AdminAuthProvider({ children }) {
     isAuthenticated,
     isAdmin,
     hasRole,
-    isSupabaseConfigured,
     login: signIn,
     logout: signOut,
     signOut,
-    signUp: undefined,
-    resetPassword: undefined,
+    updateProfile,
   }
 
   return (

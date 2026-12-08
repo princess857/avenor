@@ -1,8 +1,8 @@
 import { useState, useMemo } from 'react'
 import { Search, Bell, Check } from 'lucide-react'
 import { Modal } from '../components/Modal'
-import { useSupabaseResource } from '../hooks/useSupabaseResource'
-import { notifications as demoNotifications } from '../data/demoData'
+import { useResource } from '../hooks/useResource'
+import { apiRequest } from '../../lib/api'
 
 const typeColor = {
   appointment: 'bg-[#003B3D]/10 text-[#003B3D] dark:bg-[#54D2C0]/15 dark:text-[#8AE4D9]',
@@ -25,28 +25,55 @@ export default function Notifications() {
   const [readFilter, setReadFilter] = useState('All')
   const [modalOpen, setModalOpen] = useState(false)
   const [selected, setSelected] = useState(null)
+  const [actionError, setActionError] = useState('')
 
-  const { data: notifications, loading, error } = useSupabaseResource('notifications', demoNotifications, { orderBy: 'created_at', ascending: false })
+  const { data: notifications, loading, error, refetch } = useResource('notifications', { orderBy: 'created_at', ascending: false })
 
   const filtered = useMemo(() => {
     if (!notifications) return []
     return notifications.filter((n) =>
-      n.title.toLowerCase().includes(search.toLowerCase()) ||
-      n.message.toLowerCase().includes(search.toLowerCase())
+      (n.title || '').toLowerCase().includes(search.toLowerCase()) ||
+      (n.message || '').toLowerCase().includes(search.toLowerCase())
     ).filter((n) => readFilter === 'All' || (readFilter === 'Unread' ? !n.read : n.read))
   }, [notifications, search, readFilter])
 
-  const unreadCount = useMemo(() => filtered.filter((n) => !n.read).length, [filtered])
+  const unreadCount = useMemo(() => notifications.filter((n) => !n.read).length, [notifications])
+  const todayCount = useMemo(() => {
+    const today = new Date().toDateString()
+    return notifications.filter((notification) => {
+      const created = notification.createdAt || notification.created_at
+      return created && new Date(created).toDateString() === today
+    }).length
+  }, [notifications])
 
-  const markRead = (id) => {
-    const n = filtered.find((x) => x.id === id)
-    if (n) n.read = true
-    setSelected(null)
-    setModalOpen(false)
+  const markRead = async (id) => {
+    setActionError('')
+    try {
+      await apiRequest(`/admin/resources/notifications/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ read: true }),
+      })
+      await refetch()
+      setSelected(null)
+      setModalOpen(false)
+    } catch (requestError) {
+      setActionError(requestError.message || 'Unable to update this notification.')
+    }
   }
 
-  const markAllRead = () => {
-    filtered.forEach((n) => { n.read = true })
+  const markAllRead = async () => {
+    setActionError('')
+    try {
+      await Promise.all(notifications.filter((n) => !n.read).map((notification) =>
+        apiRequest(`/admin/resources/notifications/${encodeURIComponent(notification._id || notification.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ read: true }),
+        })
+      ))
+      await refetch()
+    } catch (requestError) {
+      setActionError(requestError.message || 'Unable to update notifications.')
+    }
   }
 
   if (loading) {
@@ -81,7 +108,7 @@ export default function Notifications() {
         </div>
         <div className="admin-glass-surface rounded-2xl border border-[#E2E8F0] dark:border-[#1E3A3D] p-6">
           <p className="text-[#EF4444] text-sm">{error}</p>
-          <p className="text-[#64748B] dark:text-[#94A3B8] text-sm mt-2">Using demonstration data instead.</p>
+          <p className="text-[#64748B] dark:text-[#94A3B8] text-sm mt-2">Backend data could not be loaded.</p>
         </div>
       </div>
     )
@@ -116,11 +143,11 @@ export default function Notifications() {
         </div>
         <div className="admin-glass-surface rounded-2xl border border-[#E2E8F0] dark:border-[#1E3A3D] p-6">
           <p className="text-sm text-[#64748B] dark:text-[#94A3B8]">Read</p>
-          <p className="text-lg font-bold text-[#0F172A] dark:text-white">{notifications.length - unreadCount}</p>
+          <p className="text-lg font-bold text-[#0F172A] dark:text-white">{notifications.filter((notification) => notification.read).length}</p>
         </div>
         <div className="admin-glass-surface rounded-2xl border border-[#E2E8F0] dark:border-[#1E3A3D] p-6">
           <p className="text-sm text-[#64748B] dark:text-[#94A3B8]">Today</p>
-          <p className="text-lg font-bold text-[#0F172A] dark:text-white">2</p>
+          <p className="text-lg font-bold text-[#0F172A] dark:text-white">{todayCount}</p>
         </div>
       </div>
 
@@ -155,27 +182,30 @@ export default function Notifications() {
           </div>
         </div>
 
+        {actionError && <p role="alert" className="mb-4 text-sm text-[#EF4444]">{actionError}</p>}
         <div className="space-y-2">
           {filtered.length === 0 ? (
             <div className="text-center py-10 text-gray-500">No notifications found.</div>
           ) : (
             filtered.map((n) => (
-              <div
-                key={n.id}
+              <div key={n.id} className="flex items-start gap-3">
+              <button
+                type="button"
                 onClick={() => { setSelected(n); setModalOpen(true) }}
-                className={`admin-glass-sub-surface admin-notification-row flex items-center gap-4 p-4 rounded-xl border transition cursor-pointer ${!n.read ? 'admin-notification-unread' : ''}`}
+                className={`admin-glass-sub-surface admin-notification-row flex w-full flex-1 items-center gap-4 p-4 text-left rounded-xl border transition ${!n.read ? 'admin-notification-unread' : ''}`}
               >
                 <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${typeColor[n.type] || 'bg-gray-100'}`}>
                   <Bell size={18} />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-[#0F172A] dark:text-white truncate">{n.title}</p>
-                  <p className="text-xs text-[#64748B] dark:text-[#94A3B8] truncate">{n.message}</p>
+                  <p className="text-sm font-medium text-[#0F172A] dark:text-white truncate">{n.title || 'Notification'}</p>
+                  <p className="text-xs text-[#64748B] dark:text-[#94A3B8] truncate">{n.message || 'No message provided.'}</p>
                 </div>
                 <div className="flex flex-col items-end gap-1">
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-medium ${typeColor[n.type] || 'bg-gray-100 text-gray-600'}`}>{typeLabel[n.type]}</span>
-                  <span className="text-[10px] text-gray-400 dark:text-gray-500">{n.time}</span>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-medium ${typeColor[n.type] || 'bg-gray-100 text-gray-600'}`}>{typeLabel[n.type] || n.type || 'General'}</span>
+                  <span className="text-[10px] text-gray-400 dark:text-gray-500">{n.createdAt ? new Date(n.createdAt).toLocaleString() : '—'}</span>
                 </div>
+                </button>
                 {!n.read && <div className="w-2 h-2 rounded-full bg-[#EF4444] self-start mt-1" />}
               </div>
             ))
@@ -201,7 +231,7 @@ export default function Notifications() {
         <div className="mt-6 flex justify-end gap-3">
           <button onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl border border-gray-200 dark:border-[#1E3A3D] text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#163A3F] transition">Close</button>
           {selected && !selected.read && (
-            <button onClick={() => { markRead(selected.id); setModalOpen(false) }} className="px-4 py-2 rounded-xl bg-[#003B3D] text-white hover:bg-[#082B3B] transition">Mark as Read</button>
+            <button onClick={() => markRead(selected._id || selected.id)} className="px-4 py-2 rounded-xl bg-[#003B3D] text-white hover:bg-[#082B3B] transition">Mark as Read</button>
           )}
         </div>
       </Modal>

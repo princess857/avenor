@@ -4,13 +4,9 @@ import { Calendar, Users, User, Building2, CreditCard, Activity, ChevronRight } 
 import { StatCard } from '../components/StatCard'
 import { DataTable } from '../components/DataTable'
 import { PatientTrendChart, RevenueChart, StatusChart } from '../components/charts'
-import { useSupabaseStats } from '../hooks/useSupabaseStats'
-import { useSupabaseResource } from '../hooks/useSupabaseResource'
-import {
-  demoStats, patientTrendData, appointmentStatusData, revenueData,
-  recentAppointments as demoRecentAppointments, patients as demoPatients,
-  departments as demoDepartments, activityLog as demoActivityLog,
-} from '../data/demoData'
+import { useStats } from '../hooks/useStats'
+import { useResource } from '../hooks/useResource'
+import { useAdminAuth } from '../hooks/useAdminAuth'
 
 const statusColor = {
   Scheduled: 'bg-[#003B3D]/10 text-[#003B3D] dark:bg-[#54D2C0]/15 dark:text-[#8AE4D9]',
@@ -21,66 +17,55 @@ const statusColor = {
 
 const dashboardStatQueries = [
   { key: 'totalPatients', table: 'patients', select: '*' },
-  { key: 'totalDoctors', table: 'doctors', select: '*' },
-  { key: 'totalAppointments', table: 'appointments', select: '*' },
+  { key: 'availableDoctors', table: 'doctors', select: '*', filter: ['status', 'eq', 'available'] },
+  { key: 'todayAppointments', table: 'appointments', select: '*' },
   { key: 'pendingAppointments', table: 'appointments', select: '*', filter: ['status', 'eq', 'pending'] },
   { key: 'completedAppointments', table: 'appointments', select: '*', filter: ['status', 'eq', 'completed'] },
+  { key: 'totalRevenue', table: 'invoices', select: '*', filter: ['status', 'eq', 'paid'] },
   { key: 'totalDepartments', table: 'departments', select: '*' },
   { key: 'totalStaff', table: 'staff', select: '*' },
 ]
 
-const dashboardDemoStats = {
-  totalPatients: demoStats.totalPatients,
-  totalDoctors: demoStats.availableDoctors,
-  totalAppointments: demoStats.todayAppointments,
-  pendingAppointments: 0,
-  completedAppointments: 0,
-  totalDepartments: demoDepartments.length,
-  totalStaff: demoPatients.length,
-}
-
 export default function Dashboard() {
-  const { stats, loading: statsLoading, error: statsError } = useSupabaseStats(
-    dashboardStatQueries,
-    dashboardDemoStats
+  const { user } = useAdminAuth()
+  const { stats, loading: statsLoading, error: statsError } = useStats(
+    dashboardStatQueries
   )
 
-  const { data: recentAppointments, loading: apptLoading, error: apptError } = useSupabaseResource(
+  const { data: recentAppointments, loading: apptLoading, error: apptError } = useResource(
     'appointments',
-    demoRecentAppointments,
     { orderBy: 'appointment_date', ascending: false, limit: 5 }
   )
 
-  const { data: patients, loading: patientsLoading } = useSupabaseResource(
+  const { data: patients, loading: patientsLoading, error: patientsError } = useResource(
     'patients',
-    demoPatients,
     { orderBy: 'created_at', ascending: false, limit: 4 }
   )
 
-  const { data: departments, loading: deptLoading } = useSupabaseResource(
+  const { data: departments, loading: deptLoading, error: departmentsError } = useResource(
     'departments',
-    demoDepartments,
     { orderBy: 'name' }
   )
 
-  const { data: activityLog, loading: activityLoading } = useSupabaseResource(
+  const { data: activityLog, loading: activityLoading, error: activityError } = useResource(
     'activity_logs',
-    demoActivityLog,
     { orderBy: 'created_at', ascending: false, limit: 10 }
   )
 
   const loading = statsLoading || apptLoading || patientsLoading || deptLoading || activityLoading
-  const error = statsError || apptError
+  const error = [statsError, apptError, patientsError, departmentsError, activityError]
+    .filter(Boolean)
+    .join(' ')
 
-  const totalPatientsVal = stats.totalPatients ?? demoStats.totalPatients
-  const totalDoctorsVal = stats.totalDoctors ?? demoStats.availableDoctors
-  const totalAppointmentsVal = stats.totalAppointments ?? demoStats.todayAppointments
+  const totalPatientsVal = stats.totalPatients ?? 0
+  const totalDoctorsVal = stats.availableDoctors ?? 0
+  const totalAppointmentsVal = stats.todayAppointments ?? 0
 
   const statCards = [
-    { title: 'Total Patients', value: totalPatientsVal, trend: +5.6, icon: Users, subtitle: (demoStats.previousPeriod.totalPatients).toLocaleString() + ' last period' },
-    { title: "Today's Appointments", value: totalAppointmentsVal, trend: +16.7, icon: Calendar, subtitle: (demoStats.previousPeriod.todayAppointments).toLocaleString() + ' last period' },
-    { title: 'Available Doctors', value: totalDoctorsVal, trend: +7.7, icon: User, subtitle: (demoStats.previousPeriod.availableDoctors).toLocaleString() + ' last period' },
-    { title: 'Total Revenue', value: `₦${demoStats.totalRevenue.toLocaleString()}`, trend: +9.8, icon: CreditCard, subtitle: '₦' + (demoStats.previousPeriod.totalRevenue).toLocaleString() + ' last period' },
+    { title: 'Total Patients', value: totalPatientsVal, icon: Users, subtitle: 'Registered patients' },
+    { title: "Today's Appointments", value: totalAppointmentsVal, icon: Calendar, subtitle: 'Scheduled today' },
+    { title: 'Available Doctors', value: totalDoctorsVal, icon: User, subtitle: 'Currently available' },
+    { title: 'Total Revenue', value: `₦${(stats.totalRevenue ?? 0).toLocaleString()}`, icon: CreditCard, subtitle: 'Paid invoices' },
   ]
 
   const statusBadge = (status) => (
@@ -93,12 +78,12 @@ export default function Dashboard() {
     if (!recentAppointments) return []
     return recentAppointments.map((a) => ({
       id: a.id,
-      patient: a.patient_name || a.patient || 'Unknown Patient',
-      doctor: a.doctor_name || a.doctor || 'Unknown Doctor',
-      specialty: a.specialty || 'General',
+      patient: a.patient_name || a.patient || '',
+      doctor: a.doctor_name || a.doctor || '',
+      specialty: a.specialty || a.department || '',
       date: a.appointment_date || '',
       time: a.appointment_time || '',
-      status: a.status || 'Scheduled',
+      status: a.status || '—',
     }))
   }, [recentAppointments])
 
@@ -107,7 +92,7 @@ export default function Dashboard() {
     return departments.map((d) => ({
       id: d.id,
       name: d.name,
-      head: d.head_doctor_name || d.head || 'TBD',
+      head: d.head_doctor_name || d.head || '',
       doctors: d.doctor_count || 0,
       patients: d.patient_count || 0,
       revenue: d.revenue || 0,
@@ -121,7 +106,7 @@ export default function Dashboard() {
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <h1 className="font-serif text-2xl font-bold text-[#0F172A] dark:text-white">Dashboard</h1>
-            <p className="text-[#64748B] dark:text-[#94A3B8] text-sm">Welcome back, Administrator. Here's what's happening at Avenor today.</p>
+            <p className="text-[#64748B] dark:text-[#94A3B8] text-sm">Live summary of hospital records.</p>
           </div>
         </div>
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -139,12 +124,12 @@ export default function Dashboard() {
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <h1 className="font-serif text-2xl font-bold text-[#0F172A] dark:text-white">Dashboard</h1>
-            <p className="text-[#64748B] dark:text-[#94A3B8] text-sm">Welcome back, Administrator. Here's what's happening at Avenor today.</p>
+            <p className="text-[#64748B] dark:text-[#94A3B8] text-sm">Live summary of hospital records.</p>
           </div>
         </div>
         <div className="admin-glass-surface rounded-2xl border border-[#E2E8F0] dark:border-[#1E3A3D] p-6">
           <p className="text-[#EF4444] text-sm">{error}</p>
-          <p className="text-[#64748B] dark:text-[#94A3B8] text-sm mt-2">Using demonstration data instead.</p>
+          <p className="text-[#64748B] dark:text-[#94A3B8] text-sm mt-2">The live dashboard requires an available backend connection.</p>
         </div>
       </div>
     )
@@ -155,21 +140,21 @@ export default function Dashboard() {
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <h1 className="font-serif text-2xl font-bold text-[#0F172A] dark:text-white">Dashboard</h1>
-          <p className="text-[#64748B] dark:text-[#94A3B8] text-sm">Welcome back, Administrator. Here's what's happening at Avenor today.</p>
+          <p className="text-[#64748B] dark:text-[#94A3B8] text-sm">Welcome back, {user?.userName || 'Administrator'}. Here's what's happening at Avenor today.</p>
         </div>
         <div className="flex gap-2">
-          <button className="admin-glass-control px-4 py-2 rounded-xl border text-sm font-medium transition hover:bg-gray-50 dark:hover:bg-[#163A3F]">
-            Export Report
-          </button>
-          <button className="px-4 py-2 rounded-xl bg-[#003B3D] text-white text-sm font-medium hover:bg-[#082B3B] transition">
-            Quick Actions
-          </button>
+          <Link to="/admin/appointments" className="admin-glass-control inline-flex items-center px-4 py-2 rounded-xl border text-sm font-medium transition hover:bg-gray-50 dark:hover:bg-[#163A3F]">
+            Manage appointments
+          </Link>
+          <Link to="/admin/patients" className="inline-flex items-center px-4 py-2 rounded-xl bg-[#003B3D] text-white text-sm font-medium hover:bg-[#082B3B] transition">
+            Manage patients
+          </Link>
         </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         {statCards.map((card, i) => (
-          <StatCard key={i} title={card.title} value={card.value} trend={card.trend} icon={card.icon} subtitle={card.subtitle} />
+          <StatCard key={i} title={card.title} value={card.value} icon={card.icon} subtitle={card.subtitle} />
         ))}
       </div>
 
@@ -178,13 +163,13 @@ export default function Dashboard() {
           <h2 className="font-serif text-lg font-bold text-[#0F172A] dark:text-white mb-4 flex items-center gap-2">
             <Activity size={18} className="text-[#003B3D]" /> Patient &amp; Appointment Trends
           </h2>
-          <PatientTrendChart data={patientTrendData} />
+          <PatientTrendChart data={stats.monthly} />
         </div>
         <div className="admin-glass-surface min-w-0 rounded-2xl border border-[#E2E8F0] dark:border-[#1E3A3D] p-6">
           <h2 className="font-serif text-lg font-bold text-[#0F172A] dark:text-white mb-4 flex items-center gap-2">
             <Calendar size={18} className="text-[#003B3D]" /> Appointment Status
           </h2>
-          <StatusChart data={appointmentStatusData} />
+          <StatusChart data={stats.appointmentStatuses} />
         </div>
       </div>
 
@@ -193,7 +178,7 @@ export default function Dashboard() {
           <h2 className="font-serif text-lg font-bold text-[#0F172A] dark:text-white mb-4 flex items-center gap-2">
             <CreditCard size={18} className="text-[#003B3D]" /> Revenue Overview
           </h2>
-          <RevenueChart data={revenueData} />
+          <RevenueChart data={stats.monthly} />
         </div>
         <div className="admin-glass-surface min-w-0 lg:col-span-2 rounded-2xl border border-[#E2E8F0] dark:border-[#1E3A3D] p-6">
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-4">
@@ -235,10 +220,10 @@ export default function Dashboard() {
                   {p.name ? p.name.charAt(0) : '?'}
                 </div>
                 <div className="flex-1">
-                  <p className="text-sm font-medium text-[#0F172A] dark:text-white">{p.name || 'Unknown Patient'}</p>
-                  <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">{p.id} • {p.gender}, {p.age}</p>
+                  <p className="text-sm font-medium text-[#0F172A] dark:text-white">{p.name || p.patient_name || '—'}</p>
+                  <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">{p.id}{p.gender ? ` • ${p.gender}` : ''}</p>
                 </div>
-                <span className="px-2 py-1 rounded text-[10px] font-medium bg-[#10B981]/10 text-[#10B981]">{p.status}</span>
+                <span className="px-2 py-1 rounded text-[10px] font-medium bg-[#10B981]/10 text-[#10B981]">{p.status || '—'}</span>
               </div>
             ))}
           </div>
@@ -289,12 +274,12 @@ export default function Dashboard() {
               </tr>
             </thead>
             <tbody>
-              {(activityLog || []).map((a) => (
-                <tr key={a.action + a.time} className="bg-white dark:bg-[#0F2B30]">
-                  <td className="px-4 py-3 text-gray-900 dark:text-white">{a.action}</td>
-                  <td className="px-4 py-3 text-gray-900 dark:text-white">{a.user}</td>
-                  <td className="px-4 py-3 text-[#64748B] dark:text-[#94A3B8]">{a.details}</td>
-                  <td className="px-4 py-3 text-[#64748B] dark:text-[#94A3B8] text-sm">{a.time}</td>
+              {(activityLog || []).map((a, index) => (
+                <tr key={a.id || a._id || `${a.createdAt || 'activity'}-${index}`} className="bg-white dark:bg-[#0F2B30]">
+                  <td className="px-4 py-3 text-gray-900 dark:text-white">{a.action || 'Activity'}</td>
+                  <td className="px-4 py-3 text-gray-900 dark:text-white">{a.user || a.actor || '—'}</td>
+                  <td className="px-4 py-3 text-[#64748B] dark:text-[#94A3B8]">{a.details || a.description || '—'}</td>
+                  <td className="px-4 py-3 text-[#64748B] dark:text-[#94A3B8] text-sm">{a.createdAt ? new Date(a.createdAt).toLocaleString() : '—'}</td>
                 </tr>
               ))}
             </tbody>

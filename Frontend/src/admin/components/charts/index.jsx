@@ -31,7 +31,7 @@ function useChartTheme() {
   }
 }
 
-export const PatientTrendChart = memo(function PatientTrendChart({ data }) {
+export const PatientTrendChart = memo(function PatientTrendChart({ data, showPatients = true, showAppointments = true }) {
   const palette = useChartTheme()
 
   return (
@@ -42,8 +42,8 @@ export const PatientTrendChart = memo(function PatientTrendChart({ data }) {
           <XAxis dataKey="month" tick={{ fontSize: 12, fill: palette.text }} axisLine={false} />
           <YAxis tick={{ fontSize: 12, fill: palette.text }} axisLine={false} />
           <Tooltip cursor={{ stroke: palette.grid, strokeDasharray: '3 3' }} contentStyle={palette.tooltip} labelStyle={palette.tooltipLabel} itemStyle={palette.tooltipItem} />
-          <Line type="monotone" dataKey="patients" stroke={palette.primary} strokeWidth={2} dot={false} />
-          <Line type="monotone" dataKey="appointments" stroke={palette.secondary} strokeWidth={2} dot={false} />
+          {showPatients && <Line type="monotone" dataKey="patients" stroke={palette.primary} strokeWidth={2} dot={false} />}
+          {showAppointments && <Line type="monotone" dataKey="appointments" stroke={palette.secondary} strokeWidth={2} dot={false} />}
         </LineChart>
       </ResponsiveContainer>
     </div>

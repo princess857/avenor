@@ -2,15 +2,17 @@ import { motion } from 'framer-motion'
 import { Link } from 'react-router-dom'
 import { Heart, Shield, Users, Stethoscope } from 'lucide-react'
 import { hospitalImages } from '../../config/images'
+import { useSiteContent } from '../../hooks/useSiteContent'
 
 export default function AboutContent() {
+  const { getContent } = useSiteContent()
   return (
     <>
       <section className="py-20">
         <div className="max-w-6xl mx-auto px-6 grid md:grid-cols-2 gap-12 items-center">
           <div>
             <h2 className="font-serif text-3xl font-bold text-[#003B3D] mb-4">Who We Are</h2>
-            <p className="text-gray-700 text-lg leading-relaxed mb-4">Avenor International Hospital is a trusted healthcare institution committed to delivering quality, compassionate and patient-centred medical care. We combine medical expertise, modern technology and personalised treatment.</p>
+            <p className="text-gray-700 text-lg leading-relaxed mb-4">{getContent('About', 'About Description', 'Avenor International Hospital is a trusted healthcare institution committed to delivering quality, compassionate and patient-centred medical care. We combine medical expertise, modern technology and personalised treatment.')}</p>
             <p className="text-gray-700 text-lg leading-relaxed">Our approach focuses on the wellbeing of individuals, families and the wider community.</p>
           </div>
           <img src={hospitalImages.about.reception} alt="Reception" loading="lazy" className="rounded-2xl shadow-lg w-full object-cover aspect-[4/3]" />

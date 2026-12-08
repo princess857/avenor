@@ -1,24 +1,40 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Phone, Mail, MapPin, Clock } from 'lucide-react'
+import { apiRequest } from '../lib/api'
+import { useSiteContent } from '../hooks/useSiteContent'
 
 export default function Contact() {
+  const { getContent } = useSiteContent()
+  const address = getContent('Contact', 'Address', '').trim()
+  const phone = getContent('Contact', 'Phone Number', '').trim()
+  const email = getContent('Contact', 'Email Address', '').trim()
+  const hours = getContent('Contact', 'Hours', '').trim()
   const [form, setForm] = useState({ name: '', email: '', phone: '', subject: '', message: '' })
   const [status, setStatus] = useState('')
   const [loading, setLoading] = useState(false)
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault()
     if (!form.name || !form.email || !form.message) {
       setStatus('Please complete required fields.')
       return
     }
     setLoading(true)
-    setTimeout(() => {
-      setLoading(false)
-      setStatus('Message received. We will respond shortly.')
+    setStatus('')
+    try {
+      const { message } = await apiRequest('/public/contact', {
+        method: 'POST',
+        auth: false,
+        body: JSON.stringify(form),
+      })
+      setStatus(message)
       setForm({ name: '', email: '', phone: '', subject: '', message: '' })
-    }, 800)
+    } catch (error) {
+      setStatus(error.message || 'Unable to send your message. Please try again.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -35,10 +51,10 @@ export default function Contact() {
         <div className="max-w-6xl mx-auto px-6 grid md:grid-cols-2 gap-8">
           <div className="space-y-4">
             {[
-              { icon: MapPin, label: 'Address', value: 'Plot 12, Independence Layout, Nigeria.', href: null },
-              { icon: Phone, label: 'Phone', value: '+234 800 000 0000', href: 'tel:+2348000000000' },
-              { icon: Mail, label: 'Email', value: 'info@avenorhospital.com', href: 'mailto:info@avenorhospital.com' },
-              { icon: Clock, label: 'Hours', value: '24/7 Emergency', href: null },
+              { icon: MapPin, label: 'Address', value: address || 'Address not provided', href: null },
+              { icon: Phone, label: 'Phone', value: phone || 'Phone number not provided', href: phone ? `tel:${phone.replace(/[^\d+]/g, '')}` : null },
+              { icon: Mail, label: 'Email', value: email || 'Email address not provided', href: email ? `mailto:${email}` : null },
+              { icon: Clock, label: 'Hours', value: hours || 'Operating hours not provided', href: null },
             ].map(({ icon: Icon, label, value, href }) => (
               <div key={label} className="flex items-center gap-4 bg-[#F8FAFC] p-4 rounded-xl">
                 <Icon className="text-[#F4BE65]" size={20} />

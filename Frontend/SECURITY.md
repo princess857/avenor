@@ -4,22 +4,31 @@
 
 ### Admin login
 - Route: `/admin/login`
-- Demo credentials (no Supabase configured): `admin@avenorhospital.com` / `admin123`
-- With Supabase configured: email/password via `supabase.auth.signInWithPassword`
-- Session persisted in browser (Supabase client manages `access_token`/`refresh_token`)
-- Demo mode: token stored in `localStorage` under `avenor-admin-token`
+- Backend email/password authentication via `POST /api/v1/user/admin-login`
+- Short-lived access token persisted in browser under `localStorage` key `avenor-admin-token`
+- Refresh token is an HTTP-only cookie and is never exposed to JavaScript
+- Protected API requests refresh an expired access token and retry once
+- Session restored on mount via `GET /api/v1/user/profile`
+
+### Initial admin registration
+- Route: `/admin/6449y47%33t87447885384hhfbvy3rgy5y5y74/register`
+- The initial admin is created via `POST /api/v1/user/admin-register`
+- Registration requires the backend-only `ADMIN_REGISTRATION_KEY` and is
+  unavailable after the first admin account exists
+- The endpoint is rate-limited; remove the setup key from the backend
+  environment after registration
 
 ### Logout
-- Calls `supabase.auth.signOut()` (or clears demo token in demo mode)
+- Calls `POST /api/v1/user/logout` to clear the refresh cookie
+- Clears `avenor-admin-token` and `avenor-admin-user` from `localStorage`
 - Redirects to `/admin/login`
 
 ### Password reset
-- With Supabase: `supabase.auth.resetPasswordForEmail(email)` with redirect to `/admin/reset-password`
 - Demo mode: not supported (returns error)
 
 ### Session restoration
-- On mount, `useSupabaseAuth` calls `supabase.auth.getSession()` and listens to `onAuthStateChange`
-- Demo mode restores from `localStorage`
+- On mount, `useAuth` calls `GET /api/v1/user/profile` to restore the admin session
+- An expired access token is renewed through `POST /api/v1/user/refresh-token`
 
 ### Protected routes
 - All `/admin/*` routes (except `/admin/login`) are wrapped in `ProtectedRoute`
@@ -42,9 +51,7 @@
 ### Enforcement layers
 1. **Route level** — `ProtectedRoute` with `allowedRoles` in `src/App.jsx`
 2. **Component level** — `RequireRole` component in `src/admin/components/RequireRole.jsx`
-3. **Database level** — Row Level Security (RLS) policies on all 13 tables (see `supabase/migrations/002_rls_policies.sql`)
-
-> Database-level enforcement is the source of truth. Frontend role hiding is UX only; RLS prevents unauthorized data access even if frontend controls are bypassed.
+3. **Backend level** — `auth` and `adminMiddleware` protect API routes in `Backend/middlewares`
 
 ### Role-based route restrictions (App.jsx)
 - `admin/doctors`, `admin/departments`, `admin/staff`, `admin/website` → super_administrator / hospital_administrator only
@@ -54,34 +61,26 @@
 
 ## 3. Database Security
 
-### Row Level Security (RLS)
-RLS is enabled on all 13 tables. Policies are defined in `supabase/migrations/002_rls_policies.sql`.
-
-Key principles:
-- Users read their own profile (`auth.uid() = id`)
-- Admins (`super_administrator`, `hospital_administrator`) can manage most tables
-- Receptionists manage appointments only
-- Accountants manage invoices/payments only
-- Doctors manage their own schedules and update appointments they own
-- Patients view their own appointments/invoices
-- `activity_logs` and `notifications` allow system inserts (`WITH CHECK (true)`)
-- Unauthenticated users are blocked from all tables
-
-### Tables (13)
-`profiles`, `departments`, `doctors`, `patients`, `appointments`, `doctor_schedules`, `staff`, `services`, `invoices`, `payments`, `notifications`, `site_content`, `activity_logs`
-
-All tables use UUID primary keys, `created_at`/`updated_at` timestamps, foreign keys, indexes, and check constraints.
-
-### Security tests
-Reference SQL tests in `supabase/migrations/003_rls_security_tests.sql` covering authorized and unauthorized access for each role.
+### Backend data layer
+- Data is stored in MongoDB via Mongoose (see `Backend/utils/db.js`)
+- Admin resources are served from `Backend/controllers/apiController.js` under `/api/v1/admin/resources/:resource`
+- Available resource names include `appointments`, `patients`, `doctors`, `departments`, `staff`, `services`, `facilities`, `invoices`, `notifications`, `site_content`, `activity_logs`, and `settings`
+- Public appointment and contact forms post to `/api/v1/public/appointments` and `/api/v1/public/contact`
+- Newsletter subscriptions post to `/api/v1/public/newsletter`; public directory reads are restricted to allow-listed fields
+- Admin profile edits and password changes require an access JWT; password changes additionally verify the current password
+- Patient wallet card numbers are account identifiers, not bank-card data. Paystack-hosted checkout processes top-ups; the application does not collect or store payment-card details
+- Wallet top-ups are verified server-to-server and webhook signatures are checked against the raw request body; wallet balances, office charges, and refunds are committed with MongoDB transactions
 
 ## 4. Secrets Management
 
 ### Environment variables
-- `.env.example` — placeholder values (do not commit real keys)
-- `.env` — actual values, EXCLUDED from git via `.gitignore`
-- Only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are exposed to the frontend
-- **Never** place `service_role` or `secret` key in frontend code
+- `Backend/.env` — actual backend values, EXCLUDED from git via `.gitignore`
+  - `PORT`, `MONGODB_URL`, `JWT_SECRET`, `JWT_ACCESS_EXPIRES_IN`, `JWT_REFRESH_EXPIRES_IN`, optional `JWT_EMAIL_VERIFICATION_EXPIRES_IN`
+  - `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASS`
+  - `CLIENT_URL`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`
+- `Frontend/.env.example` — placeholder frontend values (do not commit real keys)
+  - `VITE_API_URL` — backend API base URL ending in `/api/v1`
+- **Never** place secret keys in frontend code
 
 ### `.gitignore` exclusions
 ```
@@ -92,28 +91,17 @@ Reference SQL tests in `supabase/migrations/003_rls_security_tests.sql` covering
 
 ## 5. What Still Requires Manual Configuration
 
-1. **Create a Supabase project** at supabase.io
-2. **Copy `.env.example` to `.env`** and fill in:
-   - `VITE_SUPABASE_URL` — from Project Settings → API → Project URL
-   - `VITE_SUPABASE_ANON_KEY` — from Project Settings → API → Project API Keys → anon public
-3. **Run migrations** in the Supabase SQL Editor:
-   - `supabase/migrations/001_initial_schema.sql`
-   - `supabase/migrations/002_rls_policies.sql`
-4. **Enable email auth** in Supabase Authentication settings (for password reset)
-5. **Configure URL redirect** for password reset to `/admin/reset-password`
-6. **Create the first super admin user** via Supabase Auth, then insert a matching row into `public.profiles` with `role = 'super_administrator'`
-7. **Enable Realtime** in Supabase for tables needing live updates (appointments, notifications)
-8. **Create a `/admin/reset-password` route** to handle the password reset redirect
+1. **Configure the backend environment** in `Backend/.env` with `PORT`, `MONGODB_URL`, and `JWT_SECRET`
+2. **Start the API** with `cd Backend`, `npm install`, and `npm start`
+3. **Start the frontend** with `cd Frontend`, `npm install`, and `npm run dev`
+4. **Set `ADMIN_REGISTRATION_KEY`** to a random secret of at least 32 characters for initial admin registration, then remove it after setup
 
 ## 6. Production Readiness Checklist
 
-- [ ] Supabase project created and `.env` configured
-- [ ] All 13 migrations applied
-- [ ] RLS policies enabled and tested
-- [ ] First super admin user created in `auth.users` + `public.profiles`
-- [ ] Email auth + password reset configured
-- [ ] Realtime enabled for required tables
-- [ ] No `service_role` key in frontend code or git
+- [ ] Backend `.env` configured with `MONGODB_URL` and `JWT_SECRET`
+- [ ] First super admin registered using the backend setup key
+- [ ] No secret keys in frontend code or git
+- [ ] Access, refresh, and email-verification JWTs are purpose-checked
 - [ ] `.env` excluded from version control
 - [ ] Build passes (`npm run build`)
 - [ ] Lint passes (`npm run lint`)
@@ -121,4 +109,4 @@ Reference SQL tests in `supabase/migrations/003_rls_security_tests.sql` covering
 
 ## 7. Compliance Notice
 
-Using Supabase does **not** by itself confer HIPAA, GDPR, or other healthcare regulatory compliance. A formal legal, privacy, and security review is required before storing real patient data.
+Storing data in MongoDB does **not** by itself confer HIPAA, GDPR, or other healthcare regulatory compliance. A formal legal, privacy, and security review is required before storing real patient data.

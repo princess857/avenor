@@ -35,7 +35,12 @@ const limiter = rateLimit({
 })
 
 // this is used to retrieve or parse the data in the request body
-app.use(express.json({ limit: "1mb" }))
+app.use(express.json({
+    limit: "1mb",
+    verify: (req, _res, body) => {
+        req.rawBody = Buffer.from(body)
+    },
+}))
 app.use(morgan('dev'))
 app.use(cookieParser())
 app.use(limiter)

@@ -1,7 +1,7 @@
 import { useAdminAuth } from '../hooks/useAdminAuth'
 
 // RequireRole gates rendering of its children to users who hold one of the
-// allowed roles. Falls back gracefully in demo mode (role = super_administrator).
+// allowed roles. Renders the fallback when the signed-in user lacks access.
 export function RequireRole({ allowedRoles, children, fallback = null }) {
   const { isAuthenticated, hasRole } = useAdminAuth()
 

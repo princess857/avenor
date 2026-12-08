@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { Mail, Lock, ArrowRight } from 'lucide-react'
 import { useAdminAuth } from '../hooks/useAdminAuth'
 
@@ -57,7 +58,7 @@ export default function AdminLogin() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@avenorhospital.com"
+                placeholder="Enter your admin email"
                 className="w-full pl-9 pr-4 py-3 rounded-xl border border-gray-200 text-gray-900 focus:outline-none focus:border-[#003B3D] focus:ring-1 focus:ring-[#003B3D] transition"
               />
             </div>
@@ -101,8 +102,11 @@ export default function AdminLogin() {
           </button>
         </form>
 
-        <p className="mt-8 text-center text-sm text-gray-500">
-          Demo credentials: admin@avenorhospital.com / admin123
+        <p className="mt-5 text-center text-sm text-gray-600">
+          First-time setup?{' '}
+          <Link to="/admin/6449y473t87447885384hhfbvy3rgy5y5y74/register" className="font-medium text-[#003B3D] hover:underline">
+            Register the first admin
+          </Link>
         </p>
       </div>
     </div>

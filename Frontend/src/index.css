@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+@custom-variant dark (&:where([data-theme=dark] .admin-app, [data-theme=dark] .admin-app *));
 
 @theme {
   --font-serif: "Playfair Display", serif;
@@ -81,6 +81,18 @@
     radial-gradient(42rem 32rem at 96% -8%, rgba(13, 148, 136, 0.11), transparent 70%),
     radial-gradient(34rem 28rem at 5% 72%, rgba(244, 190, 101, 0.08), transparent 72%),
     var(--admin-bg);
+}
+
+.admin-app [class~="bg-[#003B3D]"] {
+  background-color: var(--admin-accent, #003b3d) !important;
+}
+
+.admin-app [class~="text-[#003B3D]"] {
+  color: var(--admin-accent, #003b3d) !important;
+}
+
+.admin-app [class~="border-[#003B3D]"] {
+  border-color: var(--admin-accent, #003b3d) !important;
 }
 
 .admin-glass-surface {
