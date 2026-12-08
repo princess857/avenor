@@ -1,9 +1,135 @@
-import jwt from 'jsonwebtoken';
 import { User } from "../models/userSchema.js";
 import { sendVerificationEmail } from "../config/email.js";
-import { accessToken as generateAccessToken, refreshToken as generateRefreshToken} from "../utils/jwt.js";
-import AppError from '../errors/AppError.js';
+import {
+    accessToken as generateAccessToken,
+    emailVerificationToken,
+    refreshToken as generateRefreshToken,
+    verifyEmailVerificationToken,
+    verifyLegacyEmailVerificationToken,
+    verifyRefreshToken,
+} from "../utils/jwt.js";
 import bcrypt from 'bcrypt'
+import { timingSafeEqual } from 'node:crypto'
+
+const refreshCookieOptions = () => ({
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+    path: "/api/v1/user",
+});
+
+const clearRefreshCookie = (res) => {
+    const { maxAge, ...options } = refreshCookieOptions();
+    res.clearCookie("refreshToken", options);
+};
+
+const createSessionTokens = (user, res) => {
+    const id = user.id;
+    const refresh = generateRefreshToken({ id });
+    res.cookie("refreshToken", refresh, refreshCookieOptions());
+    return {
+        accessToken: generateAccessToken({ id }),
+        data: {
+            id,
+            userName: user.userName,
+            email: user.email,
+            role: user.role === "admin" ? "super_administrator" : user.role,
+            image: user.image,
+        },
+    };
+};
+
+export const registerAdmin = async (req, res) => {
+    const configuredKey = process.env.ADMIN_REGISTRATION_KEY;
+    if (!configuredKey || Buffer.byteLength(configuredKey) < 32) {
+        return res.status(503).json({
+            status: "failed",
+            message: "Admin registration is not configured with a secure setup key."
+        });
+    }
+
+    const suppliedKey = req.get("x-admin-registration-key") || "";
+    const expectedKeyBuffer = Buffer.from(configuredKey);
+    const suppliedKeyBuffer = Buffer.from(suppliedKey);
+    if (expectedKeyBuffer.length !== suppliedKeyBuffer.length ||
+        !timingSafeEqual(expectedKeyBuffer, suppliedKeyBuffer)) {
+        return res.status(403).json({
+            status: "failed",
+            message: "Invalid admin setup key."
+        });
+    }
+
+    try {
+        if (await User.exists({ role: "admin" })) {
+            return res.status(403).json({
+                status: "failed",
+                message: "Admin registration is closed."
+            });
+        }
+
+        const { userName, email, password, confirmPassword } = req.body;
+        if (!userName?.trim() || !email?.trim() || !password) {
+            return res.status(400).json({
+                status: "failed",
+                message: "Name, email, and password are required."
+            });
+        }
+        if (password !== confirmPassword) {
+            return res.status(400).json({
+                status: "failed",
+                message: "Passwords do not match."
+            });
+        }
+
+        const normalizedEmail = email.trim().toLowerCase();
+        if (await User.exists({ email: normalizedEmail })) {
+            return res.status(409).json({
+                status: "failed",
+                message: "An account with this email already exists."
+            });
+        }
+
+        const user = await User.create({
+            userName: userName.trim(),
+            email: normalizedEmail,
+            password,
+            role: "admin",
+            isVerified: true
+        });
+
+        return res.status(201).json({
+            status: "success",
+            message: "Admin account created successfully.",
+            data: {
+                id: user.id,
+                userName: user.userName,
+                email: user.email,
+                role: "super_administrator"
+            }
+        });
+    } catch (error) {
+        if (error.code === 11000) {
+            return res.status(409).json({
+                status: "failed",
+                message: "An account with this email already exists."
+            });
+        }
+        if (error.name === "ValidationError") {
+            return res.status(400).json({
+                status: "failed",
+                message: Object.values(error.errors).map((validationError) => validationError.message).join(" ")
+            });
+        }
+        console.error("Admin registration failed:", error);
+        return res.status(500).json({
+            status: "failed",
+            message: process.env.NODE_ENV === "development" && error instanceof Error
+                ? error.message
+                : "Unable to create the admin account."
+        });
+    }
+};
 
 export const addUser = async (req, res) => {
     try {
@@ -31,7 +157,7 @@ export const addUser = async (req, res) => {
             password
         })
 
-        const verificationToken = generateAccessToken({ id: user._id, email: user.email })
+        const verificationToken = emailVerificationToken({ id: user._id, email: user.email })
         const verificationLink = `${process.env.CLIENT_URL || "http://localhost:5173"}/verify-email/${verificationToken}`
 
         await User.findByIdAndUpdate(user._id, { verificationToken })
@@ -76,13 +202,21 @@ export const verifyEmail = async (req, res) => {
         // get the request token from req.params
         const { token: verificationToken } = req.params;
         // decode the token(encrypted server token and client token)
-        const decoded = jwt.verify(verificationToken, process.env.JWT_SECRET);
+        let decoded;
+        try {
+            decoded = verifyEmailVerificationToken(verificationToken);
+        } catch {
+            decoded = verifyLegacyEmailVerificationToken(verificationToken);
+        }
 
         // make the id of the user to be the decorded id 
         const user = await User.findById(decoded.id);
 
         if (!user) {
             return res.status(404).json({ message: "User not found." });
+        }
+        if (user.verificationToken !== verificationToken) {
+            return res.status(400).json({ status: "fail", message: "Invalid or expired token." });
         }
 
         user.isVerified = true;
@@ -134,36 +268,11 @@ export const loginUser = async (req, res) => {
         }
 
     
-        // generate a login token for authorization 
-        // const logToken = token({ id: user._id })
-
-        // generate an access and refresh Token 
-
-        const accessToken = generateAccessToken({ id: user.id })
-        const refreshToken = generateRefreshToken({ id: user.id })
-
-        // store token using the HttpOnly XSS(cross site scripting )
-        res.cookie('refreshToken', refreshToken, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === "Production"? true : false,
-            sameSite: "strict",
-            maxAge: 7 * 24 * 60 * 60 * 1000  //changing 7days to milliseconds
-
-        });
-
-
-        // return a success response if user logged in successfully
+        const session = createSessionTokens(user, res);
         res.status(200).json({
             status: "success",
             message: "login successful",
-            token: accessToken,
-            data: {
-                id: user.id,
-                userName: user.userName,
-                email: user.email,
-                role: user.role,
-                image: user.image,
-            }
+            ...session,
         })
     } catch (err) {
         res.status(501).json({
@@ -185,17 +294,10 @@ export const adminLogin = async (req, res) => {
             return res.status(401).json({ status: "fail", message: "Invalid email or password." });
         }
 
-        const token = generateAccessToken({ id: user.id });
+        const session = createSessionTokens(user, res);
         return res.status(200).json({
             status: "success",
-            token,
-            data: {
-                id: user.id,
-                userName: user.userName,
-                email: user.email,
-                role: "super_administrator",
-                image: user.image,
-            },
+            ...session,
         });
     } catch (error) {
         return res.status(500).json({ status: "failed", message: "Unable to sign in." });
@@ -268,7 +370,13 @@ export const updateUser = async (req, res) => {
         res.status(200).json({
             status: "success",
             message: `User with the email: ${email} updated successfully`,
-            data: user
+            data: {
+                id: user.id,
+                userName: user.userName,
+                email: user.email,
+                role: user.role === "admin" ? "super_administrator" : user.role,
+                image: user.image,
+            }
         })
     } catch (err) {
         res.status(500).json({
@@ -277,6 +385,34 @@ export const updateUser = async (req, res) => {
         })
     }
 }
+
+export const updatePassword = async (req, res) => {
+    try {
+        const { currentPassword, newPassword, confirmPassword } = req.body;
+        if (!currentPassword || !newPassword || !confirmPassword) {
+            return res.status(400).json({ status: "failed", message: "Current password, new password, and confirmation are required." });
+        }
+        if (newPassword !== confirmPassword) {
+            return res.status(400).json({ status: "failed", message: "New passwords do not match." });
+        }
+        if (!(await bcrypt.compare(currentPassword, req.user.password))) {
+            return res.status(400).json({ status: "failed", message: "Current password is incorrect." });
+        }
+
+        req.user.password = newPassword;
+        await req.user.save();
+        return res.status(200).json({ status: "success", message: "Password updated successfully." });
+    } catch (error) {
+        if (error.name === "ValidationError") {
+            return res.status(400).json({
+                status: "failed",
+                message: Object.values(error.errors).map((validationError) => validationError.message).join(" ")
+            });
+        }
+        console.error("Password update failed:", error);
+        return res.status(500).json({ status: "failed", message: "Unable to update password." });
+    }
+};
 
 export const deleteUser = async (req, res) => {
     try {
@@ -309,22 +445,42 @@ export const deleteUser = async (req, res) => {
     }
 }
 
-export const refreshTokenRoute = (req,res)=>{
-    const token = req.cookies.refreshToken
+export const refreshTokenRoute = async (req, res) => {
+    const token = req.cookies?.refreshToken;
+    if (!token) {
+        clearRefreshCookie(res);
+        return res.status(401).json({ status: "failed", message: "Refresh token not found." });
+    }
 
-    if(!token) return res.sendStatus(401);
-    
+    let payload;
+    try {
+        payload = verifyRefreshToken(token);
+    } catch {
+        clearRefreshCookie(res);
+        return res.status(401).json({ status: "failed", message: "Invalid or expired refresh token." });
+    }
 
-    jwt.verify(token, process.env.JWT_SECRET, (err, user)=>{
-            if(err) return res.sendStatus(403);
+    try {
+        const user = await User.findById(payload.id);
+        if (!user) {
+            clearRefreshCookie(res);
+            return res.status(401).json({ status: "failed", message: "Refresh token user no longer exists." });
+        }
 
-            const accessToken = generateAccessToken(user); //generates a new accessToken
+        return res.status(200).json({
+            status: "success",
+            ...createSessionTokens(user, res),
+        });
+    } catch (error) {
+        console.error("Token refresh failed:", error);
+        return res.status(500).json({ status: "failed", message: "Unable to refresh the session." });
+    }
+};
 
-            res.json({
-                accessToken   //send the updated access token in the response 
-            })
-        })
-}
+export const logoutUser = (_req, res) => {
+    clearRefreshCookie(res);
+    return res.status(204).end();
+};
 
 // request query
 // get limited users

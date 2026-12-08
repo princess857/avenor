@@ -5,19 +5,30 @@ import {
     addUser, 
     loginUser, 
     adminLogin,
+    registerAdmin,
     profile, 
     getAllUsers, 
     updateUser, 
+    updatePassword,
     deleteUser, 
     verifyEmail, 
     refreshTokenRoute, 
+    logoutUser,
     getLimitedUser, 
     getFilteredUsers, 
     sortUsers, 
     getPage } from "../controllers/userController.js"
 import admin from "../middlewares/adminMiddleware.js"
+import rateLimit from "express-rate-limit"
 
 const Router = express.Router()
+const adminRegistrationLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { status: "failed", message: "Too many admin registration attempts. Please try again later." }
+})
 
 Router.route('/users')
     .get(auth, admin, getAllUsers)
@@ -31,8 +42,14 @@ Router.route('/login')
 Router.route('/admin-login')
     .post(adminLogin)
 
+Router.route('/admin-register')
+    .post(adminRegistrationLimiter, registerAdmin)
+
 Router.route('/profile')
     .get(auth, profile)
+
+Router.route('/password')
+    .patch(auth, updatePassword)
 
 Router.route('/verify-email/:token')
     .get(verifyEmail)
@@ -43,6 +60,9 @@ Router.route('/:email')
 
 Router.route('/refresh-token')
 .post(refreshTokenRoute)
+
+Router.route('/logout')
+.post(logoutUser)
 
 Router.route('/users/limit')
 .get(auth, admin, getLimitedUser)

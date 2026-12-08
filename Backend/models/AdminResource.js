@@ -12,6 +12,7 @@ const adminResourceSchema = new mongoose.Schema(
         "departments",
         "staff",
         "services",
+        "facilities",
         "invoices",
         "notifications",
         "site_content",
