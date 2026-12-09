@@ -5,6 +5,9 @@ import AdminResource from "../models/AdminResource.js";
 import ContactMessage from "../models/ContactMessage.js";
 import NewsletterSubscriber from "../models/NewsletterSubscriber.js";
 import WalletAccount from "../models/WalletAccount.js";
+import WalletSettings from "../models/WalletSettings.js";
+import WalletTransaction from "../models/WalletTransaction.js";
+import { refundPaystackAppointmentPayment } from "./walletController.js";
 import {
   defaultHospitalStatus,
   isHospitalResource,
@@ -63,7 +66,34 @@ const toPublicRecord = (record) => {
     created_at: data.created_at || data.createdAt,
     updated_at: data.updated_at || data.updatedAt,
   };
+
+  const withWalletTransaction = async (callback) => {
+    const session = await mongoose.startSession();
+    try {
+      return await session.withTransaction(() => callback(session));
+    } catch (error) {
+      if (error.code === 20 || /transactions are only allowed on a replica set/i.test(error.message)) {
+        throw Object.assign(
+          new Error("Appointment payments require MongoDB replica-set transaction support."),
+          { statusCode: 503 }
+        );
+      }
+      throw error;
+    } finally {
+      await session.endSession();
+    }
+  };
 };
+
+const toWalletReceiptTransaction = (transaction) => ({
+  reference: transaction.reference,
+  type: transaction.type,
+  status: transaction.status,
+  description: transaction.description,
+  amountKobo: transaction.amountKobo,
+  currency: transaction.currency,
+  createdAt: transaction.createdAt,
+});
 
 const cleanRecord = (body) => {
   const {
@@ -267,11 +297,29 @@ const dispensePrescription = async (prescriptionId, pharmacistName, actorId, res
 };
 
 export const createAppointment = async (req, res, next) => {
+  const idempotencyKey = String(req.get("idempotency-key") || "").trim();
   try {
     const {
-      name, email, phone, dob, gender, dept, doctor, service, date, time, type,
+      phone, dob, gender, dept, doctor, service, date, time, type,
       reason, message, consent,
     } = req.body;
+    if (req.user?.role !== "user" || !req.user.isVerified) {
+      return res.status(403).json({ message: "A verified patient portal account is required." });
+    }
+    if (!/^[A-Za-z0-9._:-]{12,100}$/.test(idempotencyKey)) {
+      return res.status(400).json({ message: "A valid appointment payment request key is required." });
+    }
+
+    const email = req.user.email.trim().toLowerCase();
+    const linkedPatient = await AdminResource.findOne({
+      kind: "patients",
+      portal_user_id: String(req.user.id),
+      email,
+    }).lean();
+    if (!linkedPatient) {
+      return res.status(409).json({ message: "Link your verified hospital patient record before booking an appointment." });
+    }
+    const name = linkedPatient?.name || linkedPatient?.patient_name || req.user.userName;
     const appointmentType = type || "In-person";
 
     if (![name, email, phone, dept, date].every(isNonEmptyString) || consent !== true) {
@@ -300,39 +348,181 @@ export const createAppointment = async (req, res, next) => {
       return res.status(400).json({ message: "One or more fields exceed the allowed length." });
     }
 
-    const patientMatches = await AdminResource.find({
-      kind: "patients",
-      email: email.trim().toLowerCase(),
-    }).limit(2).lean();
-    const linkedPatient = patientMatches.length === 1 ? patientMatches[0] : null;
-    const record = await AdminResource.create({
-      kind: "appointments",
-      id: `APT-${new mongoose.Types.ObjectId().toString().toUpperCase()}`,
-      patient_name: name.trim(),
-      patient: name.trim(),
-      email: email.trim().toLowerCase(),
-      ...(linkedPatient ? { patient_id: String(linkedPatient.id || linkedPatient._id) } : {}),
-      phone: phone.trim(),
-      date_of_birth: dob || "",
-      gender: gender || "",
-      department: dept.trim(),
-      specialty: dept.trim(),
-      doctor_name: doctor?.trim() || "",
-      service_name: service?.trim() || "",
-      appointment_date: date,
-      appointment_time: time || "",
-      type: appointmentType,
-      reason: reason || "",
-      message: message || "",
-      consent: true,
-      status: "Pending",
+    const patientRecordId = String(linkedPatient.id || linkedPatient._id);
+    const existingTransaction = await WalletTransaction.findOne({ idempotencyKey }).lean();
+    if (existingTransaction) {
+      if (
+        existingTransaction.type !== "appointment_payment" ||
+        existingTransaction.patientRecordId !== patientRecordId
+      ) {
+        return res.status(409).json({ message: "This payment request key has already been used." });
+      }
+      const existingAppointment = await AdminResource.findOne({
+        kind: "appointments",
+        id: existingTransaction.appointmentId,
+      }).lean();
+      const existingAccount = await WalletAccount.findById(existingTransaction.account).lean();
+      if (!existingAppointment || !existingAccount) {
+        return res.status(500).json({ message: "The completed appointment payment could not be loaded." });
+      }
+      return res.json({
+        message: "This appointment request and payment were already processed.",
+        data: toPublicRecord(existingAppointment),
+        receipt: {
+          transaction: toWalletReceiptTransaction(existingTransaction),
+          patientName: name,
+          cardNumber: existingAccount.cardNumber,
+          balanceKobo: existingAccount.balanceKobo,
+        },
+      });
+    }
+
+    const settings = await WalletSettings.findOne({ key: "global" }).lean();
+    const appointmentFeeKobo = settings?.appointmentFeeKobo || 0;
+    if (!appointmentFeeKobo) {
+      return res.status(503).json({ message: "The hospital has not configured the appointment fee yet." });
+    }
+    if (Number(req.body.appointmentFeeKobo) !== appointmentFeeKobo) {
+      return res.status(409).json({ message: "The appointment fee has changed. Refresh the page to review the current fee before booking." });
+    }
+
+    const account = await WalletAccount.findOne({ patientRecordId }).lean();
+    if (!account) {
+      return res.status(409).json({ message: "Request a patient payment card from your portal before booking." });
+    }
+    if (account.status !== "active") {
+      return res.status(409).json({ message: "Your patient payment card is suspended. Contact the hospital billing desk." });
+    }
+
+    const appointmentId = `APT-${randomBytes(12).toString("hex").toUpperCase()}`;
+    const invoiceId = `INV-${randomBytes(8).toString("hex").toUpperCase()}`;
+    const paymentReference = `AVN-APT-${randomBytes(16).toString("hex").toUpperCase()}`;
+    const description = `Appointment fee - ${dept.trim()}`.slice(0, 250);
+    const result = await withWalletTransaction(async (session) => {
+      const currentAccount = await WalletAccount.findOneAndUpdate(
+        { _id: account._id, status: "active", balanceKobo: { $gte: appointmentFeeKobo } },
+        { $inc: { balanceKobo: -appointmentFeeKobo } },
+        { new: true, session }
+      );
+      if (!currentAccount) {
+        const latest = await WalletAccount.findById(account._id).session(session).lean();
+        if (!latest) throw Object.assign(new Error("Patient wallet was not found."), { statusCode: 404 });
+        if (latest.status !== "active") {
+          throw Object.assign(new Error("Your patient payment card is suspended."), { statusCode: 409 });
+        }
+        throw Object.assign(new Error("Your patient card balance is insufficient for the appointment fee."), { statusCode: 409 });
+      }
+
+      const [appointment] = await AdminResource.create([{
+        kind: "appointments",
+        id: appointmentId,
+        patient_name: name.trim(),
+        patient: name.trim(),
+        email,
+        patient_id: patientRecordId,
+        portal_user_id: String(req.user.id),
+        phone: phone.trim(),
+        date_of_birth: dob || "",
+        gender: gender || "",
+        department: dept.trim(),
+        specialty: dept.trim(),
+        doctor_name: doctor?.trim() || "",
+        service_name: service?.trim() || "",
+        appointment_date: date,
+        appointment_time: time || "",
+        type: appointmentType,
+        reason: reason || "",
+        message: message || "",
+        appointment_fee_kobo: appointmentFeeKobo,
+        consent: true,
+        status: "Pending",
+      }], { session });
+
+      await AdminResource.create([{
+        kind: "invoices",
+        id: invoiceId,
+        patient_name: name.trim(),
+        patient_id: patientRecordId,
+        patient_email: email,
+        service_name: description,
+        amount: appointmentFeeKobo / 100,
+        amountKobo: appointmentFeeKobo,
+        invoice_date: new Date().toISOString().slice(0, 10),
+        status: "Paid",
+        payment_method: "hospital_wallet",
+        payment_reference: paymentReference,
+        wallet_account_id: String(account._id),
+        paid_at: new Date().toISOString(),
+      }], { session });
+
+      const [transaction] = await WalletTransaction.create([{
+        account: account._id,
+        patientRecordId,
+        type: "appointment_payment",
+        status: "succeeded",
+        amountKobo: appointmentFeeKobo,
+        reference: paymentReference,
+        provider: "wallet",
+        idempotencyKey,
+        description,
+        invoiceId,
+        appointmentId,
+        createdBy: String(req.user.id),
+      }], { session });
+
+      return {
+        appointment: appointment.toObject(),
+        transaction: transaction.toObject(),
+        balanceKobo: currentAccount.balanceKobo,
+      };
     });
 
+    const appointment = toPublicRecord(result.appointment);
+    delete appointment.portal_user_id;
     return res.status(201).json({
-      message: "Appointment request received. The hospital will contact you to confirm.",
-      data: toPublicRecord(record.toObject()),
+      message: "Appointment booked and the fee was paid from your patient card.",
+      data: appointment,
+      receipt: {
+        transaction: toWalletReceiptTransaction(result.transaction),
+        patientName: name,
+        cardNumber: account.cardNumber,
+        balanceKobo: result.balanceKobo,
+      },
     });
   } catch (error) {
+    if (error.code === 11000 && idempotencyKey) {
+      const existingTransaction = await WalletTransaction.findOne({ idempotencyKey }).lean();
+      if (existingTransaction?.type === "appointment_payment") {
+        const linkedPatient = await AdminResource.findOne({
+          kind: "patients",
+          portal_user_id: String(req.user?.id),
+          email: req.user?.email?.trim().toLowerCase(),
+        }).lean();
+        if (linkedPatient &&
+            existingTransaction.patientRecordId === String(linkedPatient.id || linkedPatient._id)) {
+          const [appointment, account] = await Promise.all([
+            AdminResource.findOne({ kind: "appointments", id: existingTransaction.appointmentId }).lean(),
+            WalletAccount.findById(existingTransaction.account).lean(),
+          ]);
+          if (appointment && account) {
+            return res.json({
+              message: "This appointment request and payment were already processed.",
+              data: toPublicRecord(appointment),
+              receipt: {
+                transaction: toWalletReceiptTransaction(existingTransaction),
+                patientName: appointment.patient_name,
+                cardNumber: account.cardNumber,
+                balanceKobo: account.balanceKobo,
+              },
+            });
+          }
+        }
+      }
+      if (existingTransaction) {
+        return res.status(409).json({ message: "This payment request key has already been used." });
+      }
+    }
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
     return next(error);
   }
 };
@@ -428,12 +618,28 @@ export const getPatientPortalData = async (req, res, next) => {
     }).lean();
     const patientId = patient ? String(patient.id || patient._id) : null;
     if (!patient) {
+      const [appointments, walletTransactions] = await Promise.all([
+        AdminResource.find({
+          kind: "appointments",
+          portal_user_id: String(req.user.id),
+        })
+          .select("id patient_name doctor_name department service_name appointment_date appointment_time status type")
+          .sort({ createdAt: -1 })
+          .limit(100)
+          .lean(),
+        WalletTransaction.find({ portalUserId: String(req.user.id) })
+          .select("reference type status amountKobo currency description invoiceId appointmentId createdAt refundedKobo refundReason checkoutUrl")
+          .sort({ createdAt: -1 })
+          .limit(100)
+          .lean(),
+      ]);
       return res.json({
         data: {
-          profile: { name: req.user.userName, email },
+          profile: { name: req.user.userName, email, medicalRecordNumber: "" },
           needsLink: true,
           walletCard: null,
-          appointments: [],
+          walletTransactions,
+          appointments: appointments.map(toPublicRecord),
           encounters: [],
           prescriptions: [],
           labOrders: [],
@@ -455,7 +661,18 @@ export const getPatientPortalData = async (req, res, next) => {
     };
 
     const [appointments, encounters, prescriptions, labOrders, radiologyOrders, invoices, telemedicineSessions, walletAccount] = await Promise.all([
-      loadRecords("appointments", "id patient_name doctor_name department service_name appointment_date appointment_time status type"),
+      AdminResource.find({
+        kind: "appointments",
+        $or: [
+          { patient_id: patientId },
+          { portal_user_id: String(req.user.id) },
+        ],
+      })
+        .select("id patient_name doctor_name department service_name appointment_date appointment_time status type")
+        .sort({ createdAt: -1 })
+        .limit(100)
+        .lean()
+        .then((records) => records.map(toPublicRecord)),
       loadRecords("encounters", "id encounter_number visit_date provider_name chief_complaint assessment plan status"),
       loadRecords("prescriptions", "id medication_name dose route frequency duration status createdAt"),
       loadRecords("lab_orders", "id test_name specimen priority status result result_unit reference_range createdAt"),
@@ -466,6 +683,25 @@ export const getPatientPortalData = async (req, res, next) => {
         .select("cardNumber balanceKobo currency status createdAt")
         .lean(),
     ]);
+    const walletTransactionFilter = walletAccount
+      ? {
+        $or: [
+          { account: walletAccount._id },
+          { patientRecordId: patientId },
+          { portalUserId: String(req.user.id) },
+        ],
+      }
+      : {
+        $or: [
+          { patientRecordId: patientId },
+          { portalUserId: String(req.user.id) },
+        ],
+      };
+    const walletTransactions = await WalletTransaction.find(walletTransactionFilter)
+      .select("reference type status amountKobo currency description invoiceId appointmentId createdAt refundedKobo refundReason checkoutUrl")
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean();
 
     return res.json({
       data: {
@@ -474,6 +710,7 @@ export const getPatientPortalData = async (req, res, next) => {
           name: patient.name || patient.patient_name || req.user.userName,
           email,
           phone: patient.phone || "",
+          medicalRecordNumber: patient.medical_record_number || "",
         } : {
           name: req.user.userName,
           email,
@@ -486,6 +723,7 @@ export const getPatientPortalData = async (req, res, next) => {
           status: walletAccount.status,
           issuedAt: walletAccount.createdAt,
         } : null,
+        walletTransactions,
         appointments,
         encounters,
         prescriptions,
@@ -809,7 +1047,7 @@ const synchronizeAppointmentTelemedicine = async (appointment, actorId) => {
 };
 
 const updateAppointment = async (appointmentId, updates, actorId, res) => {
-  const appointment = await findRecord("appointments", appointmentId);
+  let appointment = await findRecord("appointments", appointmentId);
   if (!appointment) return res.status(404).json({ message: "Appointment was not found." });
 
   const validationError = validateHospitalResource("appointments", updates, appointment);
@@ -828,14 +1066,123 @@ const updateAppointment = async (appointmentId, updates, actorId, res) => {
     service_name: appointment.service_name,
     department: appointment.department,
   };
-  Object.assign(appointment, updates, { id: appointment.id });
-  appointment.type = appointment.type || "In-person";
-  appointment.updated_by = String(actorId);
-  appointment.change_history = [
-    ...(appointment.change_history || []),
-    auditEntry("updated", actorId, Object.keys(updates)),
-  ];
-  await appointment.save();
+  let refundResult = null;
+  const shouldRefund = ["Rejected", "Cancelled"].includes(updates.status) &&
+    !["Rejected", "Cancelled"].includes(previousStatus);
+  const paystackPayment = shouldRefund
+    ? await WalletTransaction.findOne({
+      appointmentId,
+      type: "appointment_payment",
+      provider: "paystack",
+      status: "succeeded",
+    }).lean()
+    : null;
+
+  if (shouldRefund && paystackPayment) {
+    try {
+      refundResult = await refundPaystackAppointmentPayment(
+        paystackPayment,
+        `Appointment ${updates.status.toLowerCase()}`,
+        actorId
+      );
+    } catch (error) {
+      return res.status(error.statusCode || 502).json({
+        message: `Appointment status was not changed because its Paystack refund could not be completed. ${error.message}`,
+      });
+    }
+    Object.assign(appointment, updates, { id: appointment.id });
+    appointment.type = appointment.type || "In-person";
+    appointment.updated_by = String(actorId);
+    appointment.change_history = [
+      ...(appointment.change_history || []),
+      auditEntry("updated", actorId, Object.keys(updates)),
+    ];
+    await appointment.save();
+  } else if (shouldRefund) {
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const currentAppointment = await findRecord("appointments", appointmentId).session(session);
+        if (!currentAppointment) throw Object.assign(new Error("Appointment was not found."), { statusCode: 404 });
+        const currentValidationError = validateHospitalResource("appointments", updates, currentAppointment);
+        if (currentValidationError) {
+          throw Object.assign(new Error(currentValidationError), { statusCode: 409 });
+        }
+
+        const payment = await WalletTransaction.findOne({
+          appointmentId,
+          type: "appointment_payment",
+          status: "succeeded",
+          refundedKobo: 0,
+        }).session(session);
+        if (payment) {
+          const account = await WalletAccount.findByIdAndUpdate(
+            payment.account,
+            { $inc: { balanceKobo: payment.amountKobo } },
+            { new: true, session }
+          );
+          if (!account) throw Object.assign(new Error("The patient wallet for this appointment payment was not found."), { statusCode: 404 });
+
+          const refundReference = `AVN-REF-${randomBytes(16).toString("hex").toUpperCase()}`;
+          const [refundTransaction] = await WalletTransaction.create([{
+            account: payment.account,
+            patientRecordId: payment.patientRecordId,
+            type: "refund",
+            status: "succeeded",
+            amountKobo: payment.amountKobo,
+            reference: refundReference,
+            provider: "wallet",
+            description: `Appointment fee refund: ${appointmentId}`,
+            refundFor: payment._id,
+            refundReason: `Appointment ${updates.status.toLowerCase()}`,
+            createdBy: String(actorId),
+          }], { session });
+
+          payment.refundedKobo = payment.amountKobo;
+          await payment.save({ session });
+          if (payment.invoiceId) {
+            await AdminResource.updateOne(
+              { kind: "invoices", id: payment.invoiceId },
+              { $set: { status: "Refunded", refunded_at: new Date().toISOString(), refund_reference: refundReference } },
+              { session }
+            );
+          }
+          refundResult = {
+            transaction: refundTransaction.toObject(),
+            balanceKobo: account.balanceKobo,
+            account,
+          };
+        }
+
+        Object.assign(currentAppointment, updates, { id: currentAppointment.id });
+        currentAppointment.type = currentAppointment.type || "In-person";
+        currentAppointment.updated_by = String(actorId);
+        currentAppointment.change_history = [
+          ...(currentAppointment.change_history || []),
+          auditEntry("updated", actorId, Object.keys(updates)),
+        ];
+        await currentAppointment.save({ session });
+        appointment = currentAppointment;
+      });
+    } catch (error) {
+      if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+      if (error.code === 20 || /transactions are only allowed on a replica set/i.test(error.message)) {
+        return res.status(503).json({ message: "Appointment refunds require MongoDB replica-set transaction support." });
+      }
+      throw error;
+    } finally {
+      await session.endSession();
+    }
+  } else {
+    Object.assign(appointment, updates, { id: appointment.id });
+    appointment.type = appointment.type || "In-person";
+    appointment.updated_by = String(actorId);
+    appointment.change_history = [
+      ...(appointment.change_history || []),
+      auditEntry("updated", actorId, Object.keys(updates)),
+    ];
+    await appointment.save();
+  }
 
   try {
     await synchronizeAppointmentTelemedicine(appointment, actorId);
@@ -868,10 +1215,21 @@ const updateAppointment = async (appointmentId, updates, actorId, res) => {
     }
   }
 
-  return res.json({
-    message: "Appointment updated.",
+  const response = {
+    message: refundResult?.transaction?.status === "pending"
+      ? "Appointment updated. The payment provider is processing the refund."
+      : "Appointment updated.",
     data: toPublicRecord(appointment.toObject()),
-  });
+  };
+  if (refundResult) {
+    response.receipt = {
+      transaction: toWalletReceiptTransaction(refundResult.transaction),
+      patientName: appointment.patient_name,
+      cardNumber: refundResult.account?.cardNumber,
+      balanceKobo: refundResult.balanceKobo,
+    };
+  }
+  return res.json(response);
 };
 
 export const createAdminResource = async (req, res, next) => {

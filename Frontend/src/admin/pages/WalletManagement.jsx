@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
-import { ExternalLink, History, Plus, RefreshCw, ShieldAlert, Wallet } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ExternalLink, History, Printer, RefreshCw, ShieldAlert, Wallet } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Modal } from '../components/Modal'
-import { useResource } from '../hooks/useResource'
 import { apiRequest } from '../../lib/api'
+import WalletCardArtwork from '../../components/WalletCardArtwork'
+import WalletCardActions from '../../components/WalletCardActions'
+import WalletReceiptDialog from '../../components/WalletReceiptDialog'
 
 const money = (kobo) => new Intl.NumberFormat('en-NG', {
   style: 'currency',
@@ -13,17 +15,18 @@ const money = (kobo) => new Intl.NumberFormat('en-NG', {
 const newIdempotencyKey = () => window.crypto.randomUUID()
 
 export default function WalletManagement() {
-  const { data: patients, loading: patientsLoading, error: patientsError } = useResource('patients')
   const [accounts, setAccounts] = useState([])
-  const [issuedPatientRecordIds, setIssuedPatientRecordIds] = useState([])
   const [walletPage, setWalletPage] = useState(1)
   const [walletPagination, setWalletPagination] = useState({ page: 1, total: 0, totalPages: 1 })
   const [loadingAccounts, setLoadingAccounts] = useState(true)
   const [accountsError, setAccountsError] = useState('')
-  const [selectedPatient, setSelectedPatient] = useState('')
-  const [issuing, setIssuing] = useState(false)
-  const [issueMessage, setIssueMessage] = useState('')
-  const [issueError, setIssueError] = useState('')
+  const [feeForm, setFeeForm] = useState({ appointmentFee: '', cardFee: '' })
+  const [feesLoading, setFeesLoading] = useState(true)
+  const [feesSaving, setFeesSaving] = useState(false)
+  const [feesError, setFeesError] = useState('')
+  const [feesMessage, setFeesMessage] = useState('')
+  const [printAccount, setPrintAccount] = useState(null)
+  const printCardRef = useRef(null)
   const [chargingAccount, setChargingAccount] = useState(null)
   const [charge, setCharge] = useState({ description: '', amount: '' })
   const [chargeKey, setChargeKey] = useState('')
@@ -44,13 +47,17 @@ export default function WalletManagement() {
     setLoadingAccounts(true)
     setAccountsError('')
     try {
-      const { data } = await apiRequest(`/admin/wallet/accounts?page=${page}&limit=50`)
-      if (!Array.isArray(data?.data) || !Array.isArray(data.issuedPatientRecordIds)) {
+      const response = await apiRequest(`/admin/wallet/accounts?page=${page}&limit=50`)
+      if (
+        !Array.isArray(response.data) ||
+        !response.pagination ||
+        typeof response.pagination.total !== 'number' ||
+        typeof response.pagination.totalPages !== 'number'
+      ) {
         throw new Error('The server returned invalid wallet data.')
       }
-      setAccounts(data.data)
-      setIssuedPatientRecordIds(data.issuedPatientRecordIds)
-      setWalletPagination(data.pagination || { page, total: data.data.length, totalPages: 1 })
+      setAccounts(response.data)
+      setWalletPagination(response.pagination)
     } catch (error) {
       setAccountsError(error.message || 'Unable to load hospital wallet accounts.')
       setAccounts([])
@@ -65,30 +72,50 @@ export default function WalletManagement() {
     })()
   }, [loadAccounts])
 
-  const issueCard = async (event) => {
-    event.preventDefault()
-    setIssueError('')
-    setIssueMessage('')
-    setIssuing(true)
-    try {
-      const { data, message } = await apiRequest('/admin/wallet/accounts', {
-        method: 'POST',
-        body: JSON.stringify({ patientRecordId: selectedPatient }),
+  useEffect(() => {
+    let active = true
+    apiRequest('/admin/wallet/settings')
+      .then(({ data }) => {
+        if (!active) return
+        setFeeForm({
+          appointmentFee: data.appointmentFeeKobo ? (data.appointmentFeeKobo / 100).toFixed(2) : '',
+          cardFee: data.cardFeeKobo ? (data.cardFeeKobo / 100).toFixed(2) : '',
+        })
       })
-      setIssueMessage(data?.cardNumber ? `${message} Card number: ${data.cardNumber}` : message)
-      setSelectedPatient('')
-      if (walletPage === 1) await loadAccounts(1)
-      else setWalletPage(1)
+      .catch((error) => {
+        if (active) setFeesError(error.message || 'Unable to load payment fees.')
+      })
+      .finally(() => {
+        if (active) setFeesLoading(false)
+      })
+    return () => { active = false }
+  }, [])
+
+  const saveFees = async (event) => {
+    event.preventDefault()
+    setFeesSaving(true)
+    setFeesError('')
+    setFeesMessage('')
+    try {
+      const { data } = await apiRequest('/admin/wallet/settings', {
+        method: 'PATCH',
+        body: JSON.stringify(feeForm),
+      })
+      setFeeForm({
+        appointmentFee: (data.appointmentFeeKobo / 100).toFixed(2),
+        cardFee: (data.cardFeeKobo / 100).toFixed(2),
+      })
+      setFeesMessage('Patient payment fees saved.')
     } catch (error) {
-      setIssueError(error.message || 'Unable to issue a hospital wallet card.')
+      setFeesError(error.message || 'Unable to save patient payment fees.')
     } finally {
-      setIssuing(false)
+      setFeesSaving(false)
     }
   }
 
   const openCharge = (account) => {
     setChargingAccount(account)
-    setCharge({ description: '', amount: '' })
+    setCharge({ description: '', amount: '', cardNumber: '' })
     setChargeKey(newIdempotencyKey())
     setChargeError('')
   }
@@ -110,7 +137,12 @@ export default function WalletManagement() {
         body: JSON.stringify(charge),
       })
       setChargingAccount(null)
-      setReceipt(data)
+      setReceipt({
+        transaction: data.transaction,
+        patientName: data.invoice.patient_name || chargingAccount.patientName,
+        cardNumber: chargingAccount.cardNumber,
+        balanceKobo: data.balanceKobo,
+      })
       await loadAccounts()
     } catch (error) {
       setChargeError(error.message || 'Unable to complete this wallet payment.')
@@ -154,12 +186,18 @@ export default function WalletManagement() {
     setRefunding(true)
     setRefundError('')
     try {
-      await apiRequest(`/admin/wallet/transactions/${encodeURIComponent(refundTarget._id)}/refund`, {
+      const { data } = await apiRequest(`/admin/wallet/transactions/${encodeURIComponent(refundTarget._id)}/refund`, {
         method: 'POST',
         body: JSON.stringify({ reason: refundReason }),
       })
       setRefundTarget(null)
       setRefundReason('')
+      setReceipt({
+        transaction: data.transaction,
+        patientName: historyAccount?.patientName,
+        cardNumber: historyAccount?.cardNumber,
+        balanceKobo: data.balanceKobo,
+      })
       if (historyAccount) await openHistory(historyAccount)
       await loadAccounts()
     } catch (error) {
@@ -169,16 +207,13 @@ export default function WalletManagement() {
     }
   }
 
-  const issuedPatientIds = new Set(issuedPatientRecordIds.map(String))
-  const availablePatients = patients.filter((patient) => !issuedPatientIds.has(String(patient.id)))
-
   return (
     <div className="space-y-6">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="font-serif text-2xl font-bold text-[#0F172A] dark:text-white">Patient Wallet Cards</h1>
           <p className="text-sm text-[#64748B] dark:text-[#94A3B8]">
-            Issue hospital account cards, collect online top-ups, and record cashless office payments.
+            Review patient cards, configure fees, and record wallet-funded point-of-sale payments.
           </p>
         </div>
         <Link to="/admin/billing" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-gray-200 px-4 text-sm dark:border-[#1E3A3D]">
@@ -191,35 +226,45 @@ export default function WalletManagement() {
       </div>
 
       <section className="admin-glass-surface rounded-2xl border border-[var(--border-default)] p-5">
-        <div className="mb-4 flex items-center gap-3">
-          <div className="rounded-xl bg-[#003B3D]/10 p-2 text-[#003B3D]"><Plus size={18} aria-hidden="true" /></div>
-          <div>
-            <h2 className="font-semibold text-[#0F172A] dark:text-white">Issue a hospital wallet card</h2>
-            <p className="text-sm text-[var(--text-muted)]">A patient may have one active wallet account.</p>
-          </div>
-        </div>
-        <form onSubmit={issueCard} className="flex flex-col gap-3 sm:flex-row">
-          <label className="sr-only" htmlFor="wallet-patient">Patient</label>
-          <select
-            id="wallet-patient"
-            required
-            value={selectedPatient}
-            onChange={(event) => setSelectedPatient(event.target.value)}
-            disabled={patientsLoading || Boolean(patientsError) || availablePatients.length === 0}
-            className="min-h-11 min-w-0 flex-1 rounded-xl border border-gray-200 bg-white px-4 text-sm text-gray-900 disabled:opacity-60 dark:border-[#1E3A3D] dark:bg-[#163A3F] dark:text-white"
-          >
-            <option value="">{patientsLoading ? 'Loading patients…' : availablePatients.length ? 'Select a patient' : 'No uncarded patient records'}</option>
-            {availablePatients.map((patient) => (
-              <option key={patient.id} value={patient.id}>{patient.name || patient.patient_name || patient.patient || patient.id}</option>
-            ))}
-          </select>
-          <button type="submit" disabled={issuing || !selectedPatient} className="min-h-11 rounded-xl bg-[#003B3D] px-5 text-sm font-semibold text-white disabled:opacity-60">
-            {issuing ? 'Issuing…' : 'Issue card'}
+        <h2 className="font-semibold text-[#0F172A] dark:text-white">Patient payment fees</h2>
+        <p className="mt-1 text-sm text-[var(--text-muted)]">
+          Appointment fees are debited from the patient wallet when a request is submitted. The one-time card fee is collected through Paystack before a card is issued.
+        </p>
+        <form onSubmit={saveFees} className="mt-4 grid gap-4 sm:grid-cols-2">
+          <label className="space-y-2 text-sm font-medium">
+            <span className="block">Appointment fee (NGN)</span>
+            <input
+              required
+              type="number"
+              min="0.01"
+              step="0.01"
+              value={feeForm.appointmentFee}
+              onChange={(event) => setFeeForm((current) => ({ ...current, appointmentFee: event.target.value }))}
+              placeholder="e.g. 5000.00"
+              disabled={feesLoading}
+              className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-[#1E3A3D] dark:bg-[#163A3F]"
+            />
+          </label>
+          <label className="space-y-2 text-sm font-medium">
+            <span className="block">Payment card fee (NGN)</span>
+            <input
+              required
+              type="number"
+              min="0.01"
+              step="0.01"
+              value={feeForm.cardFee}
+              onChange={(event) => setFeeForm((current) => ({ ...current, cardFee: event.target.value }))}
+              placeholder="e.g. 2500.00"
+              disabled={feesLoading}
+              className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-[#1E3A3D] dark:bg-[#163A3F]"
+            />
+          </label>
+          {feesError && <p role="alert" className="text-sm text-red-600 sm:col-span-2">{feesError}</p>}
+          {feesMessage && <p role="status" className="text-sm text-green-700 sm:col-span-2">{feesMessage}</p>}
+          <button type="submit" disabled={feesLoading || feesSaving} className="min-h-11 rounded-xl bg-[#003B3D] px-5 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2">
+            {feesLoading ? 'Loading fees…' : feesSaving ? 'Saving fees…' : 'Save patient fees'}
           </button>
         </form>
-        {patientsError && <p role="alert" className="mt-3 text-sm text-red-600">{patientsError}</p>}
-        {issueError && <p role="alert" className="mt-3 text-sm text-red-600">{issueError}</p>}
-        {issueMessage && <p role="status" className="mt-3 text-sm text-green-700 dark:text-green-400">{issueMessage}</p>}
       </section>
 
       {(accountsError || statusError) && <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{statusError || accountsError}</p>}
@@ -248,7 +293,7 @@ export default function WalletManagement() {
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="admin-data-table w-full min-w-[64rem] text-sm">
+              <table className="admin-data-table w-full min-w-[72rem] text-sm">
               <thead>
                 <tr>
                   <th className="px-4 py-3 text-left">Patient</th>
@@ -283,6 +328,9 @@ export default function WalletManagement() {
                           <History size={13} aria-hidden="true" /> Activity
                         </button>
                         <Link to={`/wallet/top-up?cardNumber=${encodeURIComponent(account.cardNumber)}`} target="_blank" rel="noreferrer" className="rounded-lg border border-gray-200 px-3 py-2 text-xs dark:border-[#1E3A3D]">Top up</Link>
+                        <button type="button" onClick={() => setPrintAccount(account)} className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-2 text-xs dark:border-[#1E3A3D]">
+                          <Printer size={13} aria-hidden="true" /> Print card
+                        </button>
                         <button type="button" onClick={() => setCardStatus(account)} className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-2 text-xs dark:border-[#1E3A3D]">
                           <ShieldAlert size={13} aria-hidden="true" /> {account.status === 'active' ? 'Suspend' : 'Activate'}
                         </button>
@@ -318,12 +366,44 @@ export default function WalletManagement() {
         )}
       </section>
 
+      <Modal
+        isOpen={Boolean(printAccount)}
+        onClose={() => setPrintAccount(null)}
+        title="Print patient payment card"
+        size="md"
+        contentClassName="wallet-card-print-dialog"
+      >
+        {printAccount && (
+          <div className="space-y-4">
+            <p className="wallet-card-print-controls text-sm text-gray-600 dark:text-gray-300">
+              Card for {printAccount.patientName || 'Patient'} · {printAccount.cardNumber}
+            </p>
+            <div className="wallet-card-print">
+              <WalletCardArtwork card={printAccount} patientName={printAccount.patientName || 'Patient'} cardRef={printCardRef} />
+            </div>
+            <WalletCardActions cardRef={printCardRef} cardNumber={printAccount.cardNumber} />
+          </div>
+        )}
+      </Modal>
+
       <Modal isOpen={Boolean(chargingAccount)} onClose={() => { if (!charging) setChargingAccount(null) }} title="Charge hospital wallet" size="md">
         {chargingAccount && (
           <form onSubmit={submitCharge} className="space-y-4">
             <p className="text-sm text-gray-600 dark:text-gray-300">
               {chargingAccount.patientName || 'Patient'} · card <span className="font-mono">{chargingAccount.cardNumber}</span>
             </p>
+            <label className="block space-y-2 text-sm font-medium">
+              <span>Patient payment card number</span>
+              <input
+                required
+                autoComplete="off"
+                maxLength={28}
+                value={charge.cardNumber}
+                onChange={(event) => updateCharge('cardNumber', event.target.value.toUpperCase())}
+                placeholder="Enter the patient's AVH card number"
+                className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 font-mono dark:border-[#1E3A3D] dark:bg-[#163A3F]"
+              />
+            </label>
             <label className="block space-y-2 text-sm font-medium">
               <span>Charge or service description</span>
               <input required maxLength={120} value={charge.description} onChange={(event) => updateCharge('description', event.target.value)} placeholder="e.g., Consultation fee, medication, lab test" className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-[#1E3A3D] dark:bg-[#163A3F]" />
@@ -369,6 +449,19 @@ export default function WalletManagement() {
                           <button type="button" onClick={() => { setRefundTarget(transaction); setRefundReason(''); setRefundError('') }} className="rounded-lg border border-amber-300 px-3 py-2 text-xs text-amber-800">Refund</button>
                         )}
                         {transaction.refundedKobo > 0 && <span className="text-xs text-amber-700">Refunded</span>}
+                        {transaction.status !== 'pending' && (
+                          <button
+                            type="button"
+                            onClick={() => setReceipt({
+                              transaction,
+                              patientName: historyAccount.patientName,
+                              cardNumber: historyAccount.cardNumber,
+                            })}
+                            className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-[#003B3D]"
+                          >
+                            Print receipt
+                          </button>
+                        )}
                       </div>
                     </div>
                   )
@@ -397,19 +490,7 @@ export default function WalletManagement() {
         )}
       </Modal>
 
-      <Modal isOpen={Boolean(receipt)} onClose={() => setReceipt(null)} title="Office payment receipt" size="md">
-        {receipt && (
-          <div className="space-y-3">
-            <p role="status" className="font-semibold text-green-700 dark:text-green-400">Payment completed</p>
-            <p className="text-sm"><span className="text-gray-500">Patient:</span> {receipt.invoice.patient_name || 'Patient'}</p>
-            <p className="text-sm"><span className="text-gray-500">Description:</span> {receipt.invoice.service_name}</p>
-            <p className="text-sm"><span className="text-gray-500">Amount:</span> {money(receipt.transaction.amountKobo)}</p>
-            <p className="break-all font-mono text-xs"><span className="font-sans text-gray-500">Receipt reference:</span> {receipt.transaction.reference}</p>
-            <p className="text-sm"><span className="text-gray-500">Remaining balance:</span> {money(receipt.balanceKobo)}</p>
-            <button type="button" onClick={() => setReceipt(null)} className="w-full rounded-xl bg-[#003B3D] py-3 font-semibold text-white">Done</button>
-          </div>
-        )}
-      </Modal>
+      <WalletReceiptDialog receipt={receipt} onClose={() => setReceipt(null)} />
     </div>
   )
 }

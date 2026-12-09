@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
 
-export function Modal({ isOpen, onClose, title, children, footer, size = 'md' }) {
+export function Modal({ isOpen, onClose, title, children, footer, size = 'md', contentClassName = '' }) {
   useEffect(() => {
     document.body.style.overflow = isOpen ? 'hidden' : ''
     return () => {
@@ -22,7 +22,7 @@ export function Modal({ isOpen, onClose, title, children, footer, size = 'md' })
     <Dialog.Root open={isOpen} onOpenChange={(open) => { if (!open) onClose() }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm" />
-        <Dialog.Content className={`admin-glass-surface ${sizeClasses[size]} fixed left-1/2 top-1/2 z-[1001] flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border outline-none`}>
+        <Dialog.Content className={`admin-glass-surface ${sizeClasses[size]} fixed left-1/2 top-1/2 z-[1001] flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border outline-none ${contentClassName}`}>
           <div className="flex min-h-16 items-center justify-between gap-4 border-b border-[#E2E8F0] px-4 py-3 sm:px-6 dark:border-[#1E3A3D]">
             <Dialog.Title className="font-semibold text-[#0F172A] dark:text-white">
               {title}

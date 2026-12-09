@@ -55,16 +55,27 @@ Admission, transfer, discharge, stock movement, and prescription dispensing
 update related records together in MongoDB transactions. These workflows require
 a replica-set MongoDB deployment.
 
-The patient portal only exposes records after a verified user account is linked
-to a patient record using the hospital MRN and date of birth. These modules
+The patient portal only exposes records to a verified user account after it is
+linked to a hospital patient record. Existing records are linked using the
+hospital MRN and date of birth; the first-appointment payment flow creates or
+links a record and assigns an MRN after payment verification. These modules
 provide operational workflows; they do not themselves configure FHIR exchange,
 PACS/DICOM, a video provider, insurer connectivity, or payroll disbursement.
 Those integrations, clinical role provisioning, and regulatory review are still
 required before using the system as a production international hospital platform.
 At present, these admin workflows use the shared administrator role; department-
 specific clinical permissions and staff account provisioning are not configured.
-Appointment requests specify In-person or Virtual. Admins can approve or reject
-requests, set the confirmed date and time, and trigger patient email updates.
+Appointment requests specify In-person or Virtual. Patients with a linked
+medical record and active wallet card pay the configured appointment fee from
+their wallet when submitting a request; the fee is returned to that wallet if
+the hospital rejects or cancels the appointment. A verified portal user who
+does not yet have a linked medical record can instead pay for their first
+appointment through Paystack. After the payment is verified, the system creates
+or links the patient record and assigns an MRN. If the hospital rejects or
+cancels this first appointment, the refund is requested from Paystack to the
+original payment method. Later transactions use the issued wallet card.
+Admins can approve or reject requests, set the confirmed date and time, and
+trigger patient email updates.
 Approving a virtual request creates an internal telemedicine session record, but
 a video provider must still be configured to generate a meeting link.
 To enable Daily video calls, set `DAILY_API_KEY` and `DAILY_DOMAIN` in
@@ -75,21 +86,35 @@ unavailable.
 
 ### Wallet cards and payments
 
-The admin **Patient Wallet Cards** page issues an `AVH-…` hospital account
-identifier for an existing patient. It is not a payment-card number. Patients
-can top up that wallet at `/wallet/top-up`; payment-card details are entered only
-on Paystack's hosted checkout and are never sent to or stored by this application.
-Staff office charges debit the wallet balance, create a paid invoice and an
-immutable ledger entry, and can be refunded back to the wallet.
+The admin **Patient Wallet Cards** page configures the appointment and one-time
+patient-card fees. Patients request a card from their portal after linking or
+creating their hospital patient record; the card is issued only after its fee
+is verified through Paystack. The resulting `AVH-…` number identifies a
+hospital wallet; it is not a bank-card number. Patients can top up the wallet
+at `/wallet/top-up` using that number. Bank-card details are entered only on
+Paystack's hosted checkout and are never sent to or stored by this application.
+
+The patient portal provides dedicated pages under `/portal` for appointments,
+medical records, payment cards, wallet transactions, visit summaries,
+prescriptions, laboratory results, imaging reports, invoices, and telemedicine.
+
+Appointment fees and staff point-of-sale charges are debited from the patient's
+wallet balance using the hospital card number, create paid invoices and
+immutable ledger entries, and can be printed as POS receipts. Top-ups,
+card-purchase payments, appointment payments, office charges, and refunds are
+available in wallet transaction history with a receipt-print action.
 
 Configure `PAYSTACK_ENVIRONMENT=test` and `PAYSTACK_SECRET_KEY` with a Paystack
 test secret key (`sk_test_…`) before trying online payments. Configure the
 Paystack webhook to call `/api/v1/payments/paystack/webhook`. The callback page
-does not trust browser redirects: it verifies the transaction with Paystack
-before crediting a wallet. Live keys are rejected unless
+does not trust browser redirects: it verifies payments with Paystack before
+crediting a wallet or issuing a card. Live keys are rejected unless
 `PAYSTACK_ENVIRONMENT=live` is explicitly configured. The default top-up and
 office-charge ceiling is ₦10,000,000; override the respective limits with
 `PAYSTACK_MAX_TOPUP_KOBO` and `MAX_OFFICE_CHARGE_KOBO` (values are integer kobo).
+The card fee must not exceed the configured Paystack transaction limit. Booking
+and card requests remain unavailable until an administrator configures non-zero
+fees.
 
 Wallet balances, charges, and refunds use MongoDB multi-document transactions.
 Use MongoDB Atlas or another replica-set deployment; a standalone MongoDB server

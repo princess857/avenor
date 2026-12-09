@@ -89,7 +89,7 @@ export default function App() {
           <Route path="/book-appointment" element={<BookAppointment />} />
           <Route path="/wallet/top-up" element={<WalletTopUp />} />
           <Route path="/wallet/payment-callback" element={<WalletPaymentCallback />} />
-          <Route path="/portal" element={<PatientPortal />} />
+          <Route path="/portal/*" element={<PatientPortal />} />
           <Route path="/telemedicine/:sessionId" element={<TelemedicineVisit />} />
         </Route>
 
